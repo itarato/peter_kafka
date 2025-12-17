@@ -1,22 +1,28 @@
-#![allow(unused_imports)]
-use std::net::TcpListener;
+use anyhow::Context;
+use log::debug;
+use tokio::net::TcpListener;
 
-fn main() {
-    // You can use print statements as follows for debugging, they'll be visible when running tests.
-    println!("Logs from your program will appear here!");
+use crate::common::Error;
 
-    // TODO: Uncomment the code below to pass the first stage
-    //
-    // let listener = TcpListener::bind("127.0.0.1:9092").unwrap();
-    //
-    // for stream in listener.incoming() {
-    //     match stream {
-    //         Ok(_stream) => {
-    //             println!("accepted new connection");
-    //         }
-    //         Err(e) => {
-    //             println!("error: {}", e);
-    //         }
-    //     }
-    // }
+mod common;
+mod engine;
+
+#[tokio::main]
+async fn main() -> Result<(), Error> {
+    // unsafe { std::env::set_var("RUST_LOG", "debug") };
+    pretty_env_logger::init();
+
+    let listener = TcpListener::bind("127.0.0.1:9092")
+        .await
+        .context("tcp-bind")?;
+
+    loop {
+        let (stream, address) = listener.accept().await.context("tcp-listener-accept")?;
+
+        tokio::spawn({
+            async move {
+                debug!("Connection accepted from {:?}", address);
+            }
+        });
+    }
 }
