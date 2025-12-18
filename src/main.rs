@@ -2,10 +2,14 @@ use anyhow::Context;
 use log::debug;
 use tokio::{io::AsyncWriteExt, net::TcpListener};
 
-use crate::common::Error;
+use crate::{
+    common::Error,
+    network::{ResponseV2, read_request_v2},
+};
 
 mod common;
 mod engine;
+mod network;
 
 #[tokio::main]
 async fn main() -> Result<(), Error> {
@@ -24,10 +28,16 @@ async fn main() -> Result<(), Error> {
             async move {
                 debug!("Connection accepted from {:?}", address);
 
-                stream
-                    .write_all(&[0, 0, 0, 4, 0, 0, 0, 7])
-                    .await
-                    .expect("write-response");
+                match read_request_v2(&mut stream).await {
+                    Ok(req) => {
+                        let respone = ResponseV2::new(req.correlation_id);
+                        match respone.write_to_stream(&mut stream).await {
+                            Ok(_) => {}
+                            Err(err) => debug!("Error at sending response: {:#?}", err),
+                        }
+                    }
+                    Err(err) => debug!("Error at reading request: {:#?}", err),
+                }
             }
         });
     }
