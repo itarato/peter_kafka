@@ -4,7 +4,7 @@ use tokio::{
     net::TcpStream,
 };
 
-use crate::common::{ERR_CODE_UNSUPPORTED_VERSION, Error};
+use crate::common::{API_KEY_API_VERSIONS, Error, encode_unsigned_varint};
 
 #[derive(Debug)]
 pub(crate) struct RequestV2 {
@@ -31,17 +31,31 @@ pub(crate) enum ResponseBody {
     //     min_version => INT16
     //     max_version => INT16
     //   throttle_time_ms => INT32
-    ApiVersion(i16 /* Error code */),
+    ApiVersionV4(i16 /* Error code */),
 }
 
 impl ResponseBody {
     fn to_bytes(&self) -> Vec<u8> {
         match self {
-            Self::ApiVersion(error_code) => {
-                let mut bytes = vec![0u8; 16];
+            Self::ApiVersionV4(error_code) => {
+                let mut bytes = vec![];
 
                 let error_code_bytes = error_code.to_be_bytes();
-                bytes[0..2].copy_from_slice(&error_code_bytes);
+                bytes.extend_from_slice(&error_code_bytes);
+
+                // -- Array start.
+                let mut array_len_bytes = encode_unsigned_varint(2); // Len 1 + 1.
+                bytes.append(&mut array_len_bytes);
+
+                // Hardcoded 1 elem: ApiVersion.
+                bytes.extend_from_slice(&API_KEY_API_VERSIONS.to_be_bytes());
+                bytes.extend_from_slice(&0i16.to_be_bytes()); // Min version.
+                bytes.extend_from_slice(&4i16.to_be_bytes()); // Max version.
+                bytes.push(0); // Tag buffer.
+                // -- Array end.
+
+                bytes.extend_from_slice(&0i32.to_be_bytes()); // Throttle time ms.
+                bytes.push(0); // Tag buffer.
 
                 bytes
             }

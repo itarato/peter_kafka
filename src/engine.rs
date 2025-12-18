@@ -37,7 +37,7 @@ impl Engine {
             ERR_CODE_UNSUPPORTED_VERSION
         };
 
-        let respone = ResponseV0::new(req.correlation_id, ResponseBody::ApiVersion(error_code));
+        let respone = ResponseV0::new(req.correlation_id, ResponseBody::ApiVersionV4(error_code));
         respone.write_to_stream(stream).await
     }
 }
