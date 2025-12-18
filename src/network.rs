@@ -4,30 +4,74 @@ use tokio::{
     net::TcpStream,
 };
 
-use crate::common::Error;
+use crate::common::{ERR_CODE_UNSUPPORTED_VERSION, Error};
 
+#[derive(Debug)]
 pub(crate) struct RequestV2 {
+    pub(crate) api_key: i16,
+    pub(crate) api_version: i16,
     pub(crate) correlation_id: i32,
 }
 
 impl RequestV2 {
-    fn new(correlation_id: i32) -> Self {
-        Self { correlation_id }
+    fn new(api_key: i16, api_version: i16, correlation_id: i32) -> Self {
+        Self {
+            api_key,
+            api_version,
+            correlation_id,
+        }
     }
 }
 
-pub(crate) struct ResponseV2 {
-    correlation_id: i32,
+pub(crate) enum ResponseBody {
+    // ApiVersions Response (Version: 2) => error_code [api_keys] throttle_time_ms
+    //   error_code => INT16
+    //   api_keys => api_key min_version max_version
+    //     api_key => INT16
+    //     min_version => INT16
+    //     max_version => INT16
+    //   throttle_time_ms => INT32
+    ApiVersion(i16 /* Error code */),
 }
 
-impl ResponseV2 {
-    pub(crate) fn new(correlation_id: i32) -> Self {
-        Self { correlation_id }
+impl ResponseBody {
+    fn to_bytes(&self) -> Vec<u8> {
+        match self {
+            Self::ApiVersion(error_code) => {
+                let mut bytes = vec![0u8; 16];
+
+                let error_code_bytes = error_code.to_be_bytes();
+                bytes[0..2].copy_from_slice(&error_code_bytes);
+
+                bytes
+            }
+        }
+    }
+}
+
+pub(crate) struct ResponseV0 {
+    // Response Header v0 => correlation_id
+    //   correlation_id => INT32
+    correlation_id: i32,
+    body: ResponseBody,
+}
+
+impl ResponseV0 {
+    pub(crate) fn new(correlation_id: i32, body: ResponseBody) -> Self {
+        Self {
+            correlation_id,
+            body,
+        }
     }
 
     pub(crate) async fn write_to_stream(&self, stream: &mut TcpStream) -> Result<(), Error> {
-        stream.write_all(&4i32.to_be_bytes()).await?; // Message size.
-        stream.write_all(&self.correlation_id.to_be_bytes()).await?;
+        let header_bytes = self.correlation_id.to_be_bytes();
+        let body_bytes = self.body.to_bytes();
+        let content_size = (header_bytes.len() + body_bytes.len()) as i32;
+
+        stream.write_all(&content_size.to_be_bytes()).await?;
+        stream.write_all(&header_bytes).await?;
+        stream.write_all(&body_bytes).await?;
 
         Ok(())
     }
@@ -53,8 +97,13 @@ pub(crate) async fn read_request_v2(stream: &mut TcpStream) -> Result<RequestV2,
         .await
         .context("read-content")?;
 
+    let api_key = i16::from_be_bytes(content_buf[0..2].try_into().expect("convert-to-2-bytes"));
+    let api_version = i16::from_be_bytes(content_buf[2..4].try_into().expect("convert-to-2-bytes"));
     let correlation_id =
         i32::from_be_bytes(content_buf[4..8].try_into().expect("convert-to-4-bytes"));
 
-    Ok(RequestV2::new(correlation_id))
+    // TODO read rest of the header
+    // TODO read the body
+
+    Ok(RequestV2::new(api_key, api_version, correlation_id))
 }
