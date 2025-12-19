@@ -1,6 +1,7 @@
 pub(crate) type Error = Box<dyn std::error::Error + Send + Sync>;
 
 pub(crate) const API_KEY_API_VERSIONS: i16 = 18;
+pub(crate) const API_KEY_DESCRIBE_TOPIC_PARTITIONS: i16 = 75;
 
 pub(crate) const ERR_CODE_UNSUPPORTED_VERSION: i16 = 35;
 

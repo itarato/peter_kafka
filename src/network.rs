@@ -3,10 +3,11 @@ use log::error;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
-    time::error,
 };
 
-use crate::common::{API_KEY_API_VERSIONS, Error, encode_unsigned_varint};
+use crate::common::{
+    API_KEY_API_VERSIONS, API_KEY_DESCRIBE_TOPIC_PARTITIONS, Error, encode_unsigned_varint,
+};
 
 #[derive(Debug)]
 pub(crate) struct RequestV2 {
@@ -46,13 +47,19 @@ impl ResponseBody {
                 bytes.extend_from_slice(&error_code_bytes);
 
                 // -- Array start.
-                let mut array_len_bytes = encode_unsigned_varint(2); // Len 1 + 1.
+                let mut array_len_bytes = encode_unsigned_varint(3); // Len 2 (+1).
                 bytes.append(&mut array_len_bytes);
 
-                // Hardcoded 1 elem: ApiVersion.
+                // Hardcoded 1st elem: ApiVersion.
                 bytes.extend_from_slice(&API_KEY_API_VERSIONS.to_be_bytes());
                 bytes.extend_from_slice(&0i16.to_be_bytes()); // Min version.
                 bytes.extend_from_slice(&4i16.to_be_bytes()); // Max version.
+                bytes.push(0); // Tag buffer.
+
+                // Hardcoded 2nd elem: DescribeTopicPartitions.
+                bytes.extend_from_slice(&API_KEY_DESCRIBE_TOPIC_PARTITIONS.to_be_bytes());
+                bytes.extend_from_slice(&0i16.to_be_bytes()); // Min version.
+                bytes.extend_from_slice(&0i16.to_be_bytes()); // Max version.
                 bytes.push(0); // Tag buffer.
                 // -- Array end.
 
