@@ -1,7 +1,9 @@
 use anyhow::Context;
+use log::error;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
+    time::error,
 };
 
 use crate::common::{API_KEY_API_VERSIONS, Error, encode_unsigned_varint};
@@ -91,12 +93,18 @@ impl ResponseV0 {
     }
 }
 
-pub(crate) async fn read_request_v2(stream: &mut TcpStream) -> Result<RequestV2, Error> {
+pub(crate) async fn read_request_v2(stream: &mut TcpStream) -> Result<Option<RequestV2>, Error> {
     let mut buf_size = vec![0u8; 4];
-    stream
-        .read_exact(&mut buf_size)
-        .await
-        .context("read-size")?;
+    match stream.read_exact(&mut buf_size).await {
+        Ok(_) => {}
+        Err(err) => match err.kind() {
+            std::io::ErrorKind::UnexpectedEof => return Ok(None),
+            _ => {
+                error!("Network read error: {:?}", err);
+                return Err(err.into());
+            }
+        },
+    }
 
     let content_size = i32::from_be_bytes(
         buf_size[..4]
@@ -116,8 +124,8 @@ pub(crate) async fn read_request_v2(stream: &mut TcpStream) -> Result<RequestV2,
     let correlation_id =
         i32::from_be_bytes(content_buf[4..8].try_into().expect("convert-to-4-bytes"));
 
-    // TODO read rest of the header
-    // TODO read the body
+    // TODO parse rest of the header
+    // TODO parse the body
 
-    Ok(RequestV2::new(api_key, api_version, correlation_id))
+    Ok(Some(RequestV2::new(api_key, api_version, correlation_id)))
 }

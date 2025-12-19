@@ -28,12 +28,20 @@ async fn main() -> Result<(), Error> {
             async move {
                 debug!("Connection accepted from {:?}", address);
 
-                match read_request_v2(&mut stream).await {
-                    Ok(req) => match engine.execute(req, &mut stream).await {
-                        Ok(_) => {}
-                        Err(err) => debug!("Error at executing request: {:#?}", err),
-                    },
-                    Err(err) => debug!("Error at reading request: {:#?}", err),
+                loop {
+                    match read_request_v2(&mut stream).await {
+                        Ok(maybe_req) => match maybe_req {
+                            Some(req) => match engine.execute(req, &mut stream).await {
+                                Ok(_) => {}
+                                Err(err) => debug!("Error at executing request: {:#?}", err),
+                            },
+                            None => {
+                                debug!("No more input. Closing connection.");
+                                break;
+                            }
+                        },
+                        Err(err) => debug!("Error at reading request: {:#?}", err),
+                    }
                 }
             }
         });
