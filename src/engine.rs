@@ -3,7 +3,7 @@ use tokio::net::TcpStream;
 
 use crate::{
     common::{ERR_CODE_UNSUPPORTED_VERSION, Error},
-    network::{RequestV2, ResponseBody, ResponseV0},
+    network::{RequestBody, RequestV2, Response, ResponseBody},
 };
 
 pub(crate) struct Engine {}
@@ -20,24 +20,41 @@ impl Engine {
     ) -> Result<(), Error> {
         debug!("Executing request: {:?}", req);
 
-        match req.api_key {
-            18 => self.execute_api_version(req, stream).await,
-            other => Err(format!("Unsupported API KEY: {}", other).into()),
-        }
-    }
-
-    async fn execute_api_version(
-        &self,
-        req: RequestV2,
-        stream: &mut TcpStream,
-    ) -> Result<(), Error> {
-        let error_code = if (0..=4).contains(&req.api_version) {
-            0
-        } else {
-            ERR_CODE_UNSUPPORTED_VERSION
+        let response = match req.body {
+            RequestBody::ApiVersionsV4 => self.execute_api_version_v4(req).await?,
+            RequestBody::ApiVersionsUnknownVersion => {
+                self.execute_api_version_unknown_version(req).await?
+            }
+            RequestBody::DescribeTopicPartitionsV0(_) => {
+                self.execute_describe_topic_partitions(req).await?
+            }
         };
 
-        let respone = ResponseV0::new(req.correlation_id, ResponseBody::ApiVersionV4(error_code));
-        respone.write_to_stream(stream).await
+        response.write_to_stream(stream).await
+    }
+
+    async fn execute_api_version_v4(&self, req: RequestV2) -> Result<Response, Error> {
+        Ok(Response::new(
+            crate::network::ResponseHeader::V0(req.correlation_id),
+            ResponseBody::ApiVersionsV4(0),
+        ))
+    }
+
+    async fn execute_api_version_unknown_version(&self, req: RequestV2) -> Result<Response, Error> {
+        Ok(Response::new(
+            crate::network::ResponseHeader::V0(req.correlation_id),
+            ResponseBody::ApiVersionsV4(ERR_CODE_UNSUPPORTED_VERSION),
+        ))
+    }
+
+    async fn execute_describe_topic_partitions(&self, req: RequestV2) -> Result<Response, Error> {
+        let RequestBody::DescribeTopicPartitionsV0(topics) = req.body else {
+            unreachable!();
+        };
+
+        Ok(Response::new(
+            crate::network::ResponseHeader::V1(req.correlation_id),
+            ResponseBody::DescribeTopicPartitionsV0(topics),
+        ))
     }
 }
