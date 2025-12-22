@@ -154,6 +154,21 @@ impl<'a> ByteReader<'a> {
     pub(crate) fn pop_str_n(&mut self, len: usize) -> String {
         String::from_utf8(self.pop(len).to_vec()).expect("Convert bytes to string")
     }
+
+    pub(crate) fn pop_compact_str(&mut self) -> String {
+        let len_plus1 = self.pop_unsigned_varint();
+        String::from_utf8(self.pop(len_plus1 as usize - 1).to_vec())
+            .expect("Convert bytes to string")
+    }
+
+    pub(crate) fn pop_nullable_str(&mut self) -> Option<String> {
+        let len = self.pop_i16();
+        if len != -1 {
+            Some(self.pop_str_n(len as usize))
+        } else {
+            None
+        }
+    }
 }
 
 #[cfg(test)]

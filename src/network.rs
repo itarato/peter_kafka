@@ -204,12 +204,7 @@ pub(crate) async fn read_request_v2(stream: &mut TcpStream) -> Result<Option<Req
 
     // client_id => NULLABLE_STRING
     // Represents a sequence of characters or null. For non-null strings, first the length N is given as an INT16. Then N bytes follow which are the UTF-8 encoding of the character sequence. A null value is encoded with length of -1 and there are no following bytes.
-    let client_id_len = reader.pop_i16();
-    let client_id = if client_id_len != -1 {
-        Some(reader.pop_str_n(client_id_len as usize))
-    } else {
-        None
-    };
+    let client_id = reader.pop_nullable_str();
 
     let _tagged_fields = reader.pop_u8(); // _tagged_fields
     assert_eq!(0, _tagged_fields);
@@ -247,10 +242,7 @@ fn read_request_v2_body_describe_topic_partitions_v0(
 
     let mut topics = vec![];
     for _ in 0..topics_len {
-        let topic_len_plus1 = reader.pop_unsigned_varint();
-        let topic_len = topic_len_plus1 - 1;
-
-        let topic = reader.pop_str_n(topic_len as usize);
+        let topic = reader.pop_compact_str();
         topics.push(topic);
 
         let _tagged_fields = reader.pop_u8();
