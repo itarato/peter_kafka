@@ -1,5 +1,3 @@
-use crate::network::read_unsigned_varint;
-
 pub(crate) type Error = Box<dyn std::error::Error + Send + Sync>;
 
 pub(crate) const API_KEY_API_VERSIONS: i16 = 18;
@@ -152,6 +150,10 @@ impl<'a> ByteReader<'a> {
         let unsigned_number = self.pop_unsigned_varint();
         (unsigned_number >> 1) as i64 ^ -(unsigned_number as i64 & 1)
     }
+
+    pub(crate) fn pop_str_n(&mut self, len: usize) -> String {
+        String::from_utf8(self.pop(len).to_vec()).expect("Convert bytes to string")
+    }
 }
 
 #[cfg(test)]
@@ -173,5 +175,14 @@ mod test {
     #[test]
     fn test_read_signed_varint() {
         assert_eq!(2, ByteReader::new(&[4]).pop_varint());
+    }
+
+    #[test]
+    fn test_read_unsigned_varint() {
+        let bytes = vec![0b1000_1010, 0b0000_0001];
+        assert_eq!(
+            0b1000_1010,
+            ByteReader::new(&bytes[..]).pop_unsigned_varint()
+        );
     }
 }

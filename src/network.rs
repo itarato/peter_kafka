@@ -6,8 +6,8 @@ use tokio::{
 };
 
 use crate::common::{
-    API_KEY_API_VERSIONS, API_KEY_DESCRIBE_TOPIC_PARTITIONS, ERR_CODE_UNKNOWN_TOPIC_OR_PARTITION,
-    Error, Primitive,
+    API_KEY_API_VERSIONS, API_KEY_DESCRIBE_TOPIC_PARTITIONS, ByteReader,
+    ERR_CODE_UNKNOWN_TOPIC_OR_PARTITION, Error, Primitive,
 };
 
 #[derive(Debug)]
@@ -189,43 +189,36 @@ pub(crate) async fn read_request_v2(stream: &mut TcpStream) -> Result<Option<Req
         },
     }
 
-    let content_size = i32::from_be_bytes(
-        buf_size[..4]
-            .try_into()
-            .context("Convert req size to 4 bytes")?,
-    );
+    let mut size_reader = ByteReader::new(&buf_size[..]);
+    let content_size = size_reader.pop_i32();
     assert!(content_size >= 0);
 
     let mut buf = vec![0u8; content_size as usize];
     stream.read_exact(&mut buf).await.context("read-content")?;
 
-    let mut bytes = &buf[..];
+    let mut reader = ByteReader::new(&buf[..]);
 
-    let api_key = i16::from_be_bytes(bytes[0..2].try_into().expect("convert-to-2-bytes"));
-    let api_version = i16::from_be_bytes(bytes[2..4].try_into().expect("convert-to-2-bytes"));
-    let correlation_id = i32::from_be_bytes(bytes[4..8].try_into().expect("convert-to-4-bytes"));
+    let api_key = reader.pop_i16();
+    let api_version = reader.pop_i16();
+    let correlation_id = reader.pop_i32();
 
     // client_id => NULLABLE_STRING
     // Represents a sequence of characters or null. For non-null strings, first the length N is given as an INT16. Then N bytes follow which are the UTF-8 encoding of the character sequence. A null value is encoded with length of -1 and there are no following bytes.
-    let client_id_len = i16::from_be_bytes(bytes[8..10].try_into().expect("convert-to-2-bytes"));
+    let client_id_len = reader.pop_i16();
     let client_id = if client_id_len != -1 {
-        Some(String::from_utf8(
-            bytes[10..10 + client_id_len as usize].to_vec(),
-        )?)
+        Some(reader.pop_str_n(client_id_len as usize))
     } else {
         None
     };
 
-    bytes = &bytes[10 + client_id_len as usize..];
-
-    assert_eq!(0, bytes[0]); // _tagged_fields.
-    bytes = &bytes[1..];
+    let _tagged_fields = reader.pop_u8(); // _tagged_fields
+    assert_eq!(0, _tagged_fields);
 
     let body = match (api_key, api_version) {
         (API_KEY_API_VERSIONS, 4) => RequestBody::ApiVersionsV4,
         (API_KEY_API_VERSIONS, _) => RequestBody::ApiVersionsUnknownVersion,
         (API_KEY_DESCRIBE_TOPIC_PARTITIONS, 0) => {
-            read_request_v2_body_describe_topic_partitions_v0(bytes)?
+            read_request_v2_body_describe_topic_partitions_v0(&mut reader)?
         }
         other => return Err(format!("Unrecognized api key + version: {:?}", other).into()),
     };
@@ -239,7 +232,9 @@ pub(crate) async fn read_request_v2(stream: &mut TcpStream) -> Result<Option<Req
     )))
 }
 
-fn read_request_v2_body_describe_topic_partitions_v0(buf: &[u8]) -> Result<RequestBody, Error> {
+fn read_request_v2_body_describe_topic_partitions_v0(
+    reader: &mut ByteReader,
+) -> Result<RequestBody, Error> {
     // DescribeTopicPartitions Request (Version: 0) => [topics] response_partition_limit cursor _tagged_fields
     //   topics => name _tagged_fields
     //     name => COMPACT_STRING
@@ -247,64 +242,20 @@ fn read_request_v2_body_describe_topic_partitions_v0(buf: &[u8]) -> Result<Reque
     //   cursor => topic_name partition_index _tagged_fields
     //     topic_name => COMPACT_STRING
     //     partition_index => INT32
-
-    let (topics_len_plus1, bytes_used) = read_unsigned_varint(buf)?;
+    let topics_len_plus1 = reader.pop_unsigned_varint();
     let topics_len = topics_len_plus1 - 1;
-    let mut buf = &buf[bytes_used..];
 
     let mut topics = vec![];
     for _ in 0..topics_len {
-        let (topic_len_plus1, bytes_used) = read_unsigned_varint(buf)?;
+        let topic_len_plus1 = reader.pop_unsigned_varint();
         let topic_len = topic_len_plus1 - 1;
 
-        buf = &buf[bytes_used..];
-
-        let topic = String::from_utf8(buf[..topic_len as usize].to_vec())?;
-        buf = &buf[topic_len as usize..];
-
+        let topic = reader.pop_str_n(topic_len as usize);
         topics.push(topic);
 
-        assert!(buf[0] == 0); // _tagged_fields.
-        buf = &buf[1..];
+        let _tagged_fields = reader.pop_u8();
+        assert!(_tagged_fields == 0);
     }
 
     Ok(RequestBody::DescribeTopicPartitionsV0(topics))
-}
-
-pub(crate) fn read_unsigned_varint(
-    buf: &[u8],
-) -> Result<(u64 /* Number */, usize /* Bytes used */), Error> {
-    let mut n = 0u64;
-    let mut i = 0;
-
-    loop {
-        if i >= 5 {
-            return Err("unsigned varint over 5 bytes".into());
-        }
-
-        if buf.len() <= i {
-            return Err("Invalid unsigned varint.".into());
-        }
-
-        n += ((buf[i] & 0b0111_1111) as u64) << (i * 7);
-
-        if buf[i] & 0b1000_0000 == 0 {
-            break;
-        }
-
-        i += 1;
-    }
-
-    Ok((n, i + 1))
-}
-
-#[cfg(test)]
-mod test {
-    use crate::network::read_unsigned_varint;
-
-    #[test]
-    fn test_read_unsigned_varint() {
-        let bytes = vec![0b1000_1010, 0b0000_0001];
-        assert_eq!((0b1000_1010, 2), read_unsigned_varint(&bytes[..]).unwrap());
-    }
 }
