@@ -4,6 +4,7 @@ use log::debug;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 
+mod cluster_metadata;
 mod common;
 mod engine;
 mod network;

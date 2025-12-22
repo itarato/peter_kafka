@@ -259,8 +259,8 @@ fn read_request_v2_body_describe_topic_partitions_v0(buf: &[u8]) -> Result<Reque
 
         buf = &buf[bytes_used..];
 
-        let topic = String::from_utf8(buf[..topic_len].to_vec())?;
-        buf = &buf[topic_len..];
+        let topic = String::from_utf8(buf[..topic_len as usize].to_vec())?;
+        buf = &buf[topic_len as usize..];
 
         topics.push(topic);
 
@@ -271,8 +271,10 @@ fn read_request_v2_body_describe_topic_partitions_v0(buf: &[u8]) -> Result<Reque
     Ok(RequestBody::DescribeTopicPartitionsV0(topics))
 }
 
-fn read_unsigned_varint(buf: &[u8]) -> Result<(usize /* Number */, usize /* Bytes used */), Error> {
-    let mut n = 0usize;
+pub(crate) fn read_unsigned_varint(
+    buf: &[u8],
+) -> Result<(u64 /* Number */, usize /* Bytes used */), Error> {
+    let mut n = 0u64;
     let mut i = 0;
 
     loop {
@@ -284,7 +286,7 @@ fn read_unsigned_varint(buf: &[u8]) -> Result<(usize /* Number */, usize /* Byte
             return Err("Invalid unsigned varint.".into());
         }
 
-        n += ((buf[i] & 0b0111_1111) as usize) << (i * 7);
+        n += ((buf[i] & 0b0111_1111) as u64) << (i * 7);
 
         if buf[i] & 0b1000_0000 == 0 {
             break;
