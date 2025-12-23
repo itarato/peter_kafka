@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use anyhow::Context;
 use log::error;
 use tokio::{
@@ -5,9 +7,12 @@ use tokio::{
     net::TcpStream,
 };
 
-use crate::common::{
-    API_KEY_API_VERSIONS, API_KEY_DESCRIBE_TOPIC_PARTITIONS, ByteReader,
-    ERR_CODE_UNKNOWN_TOPIC_OR_PARTITION, Error, Primitive,
+use crate::{
+    cluster_metadata::TopicInfo,
+    common::{
+        API_KEY_API_VERSIONS, API_KEY_DESCRIBE_TOPIC_PARTITIONS, ByteReader,
+        ERR_CODE_UNKNOWN_TOPIC_OR_PARTITION, Error, Primitive,
+    },
 };
 
 #[derive(Debug)]
@@ -64,7 +69,9 @@ impl ResponseHeader {
 
 pub(crate) enum ResponseBody {
     ApiVersionsV4(i16 /* Error code */),
-    DescribeTopicPartitionsV0(Vec<String> /* Topics */),
+    DescribeTopicPartitionsV0 {
+        topics: HashMap<String, Option<TopicInfo>>,
+    },
 }
 
 impl ResponseBody {
@@ -99,7 +106,7 @@ impl ResponseBody {
                 ])
                 .to_be_bytes()
             }
-            Self::DescribeTopicPartitionsV0(topics) => {
+            Self::DescribeTopicPartitionsV0 { topics } => {
                 // DescribeTopicPartitions Response (Version: 0) => throttle_time_ms [topics] next_cursor _tagged_fields
                 //   throttle_time_ms => INT32
                 //   topics => error_code name topic_id is_internal [partitions] topic_authorized_operations _tagged_fields
@@ -123,10 +130,10 @@ impl ResponseBody {
                 //     partition_index => INT32
                 let mut output_topics = vec![];
 
-                for topic in topics {
+                for (topic_name, topic_info) in topics {
                     output_topics.push(Primitive::Sequence(vec![
                         Primitive::Int16(ERR_CODE_UNKNOWN_TOPIC_OR_PARTITION), // error_code
-                        Primitive::CompactNullableString(topic.clone()),       // name
+                        Primitive::CompactNullableString(topic_name.clone()),  // name
                         Primitive::Uuid([0; 16]),                              // topic_id
                         Primitive::Boolean(false),                             // is_internal
                         Primitive::Array(vec![]),                              // partitions

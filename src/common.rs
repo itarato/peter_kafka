@@ -75,7 +75,7 @@ impl Primitive {
 }
 
 pub(crate) struct ByteReader<'a> {
-    bytes: &'a [u8],
+    pub(crate) bytes: &'a [u8],
 }
 
 impl<'a> ByteReader<'a> {

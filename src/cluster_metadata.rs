@@ -1,47 +1,61 @@
-use std::{
-    fs::{File, read},
-    io::Read,
-    path::Path,
-};
+use std::{collections::HashMap, fs::File, io::Read, path::Path};
 
 use crate::common::{ByteReader, Error};
+
+#[derive(Debug, Clone)]
+pub(crate) struct CMTopicRecord {
+    pub(crate) name: String,
+    pub(crate) uuid: [u8; 16],
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CMPartitionRecord {
+    pub(crate) id: i32,
+    pub(crate) topic_uuid: [u8; 16],
+}
 
 #[derive(Debug)]
 pub(crate) enum CMRecordValueContent {
     FeatureLevelRecord { name: String, feature_level: i16 },
-    TopicRecord { name: String, uuid: [u8; 16] },
-    PartitionRecord { id: i32, topic_uuid: [u8; 16] },
+    TopicRecord(CMTopicRecord),
+    PartitionRecord(CMPartitionRecord),
 }
 
 #[derive(Debug)]
 pub(crate) struct CMRecordValue {
-    frame_version: u8,
-    kind: u8,
-    version: u8,
-    content: CMRecordValueContent,
+    pub(crate) frame_version: u8,
+    pub(crate) kind: u8,
+    pub(crate) version: u8,
+    pub(crate) content: CMRecordValueContent,
 }
 
 #[derive(Debug)]
 pub(crate) struct CMRecord {
-    timestamp: u64,
-    key: Option<Vec<u8>>,
-    value: CMRecordValue,
+    pub(crate) timestamp: u64,
+    pub(crate) key: Option<Vec<u8>>,
+    pub(crate) value: CMRecordValue,
 }
 
 #[derive(Debug)]
 pub(crate) struct CMRecordBatch {
-    partition_leader_epoch: u32,
-    magic_byte: u8,
-    crc: i32,
-    attributes: u16,
-    producer_id: i64,
-    producer_epoch: i16,
-    records: Vec<CMRecord>,
+    pub(crate) partition_leader_epoch: u32,
+    pub(crate) magic_byte: u8,
+    pub(crate) crc: i32,
+    pub(crate) attributes: u16,
+    pub(crate) producer_id: i64,
+    pub(crate) producer_epoch: i16,
+    pub(crate) records: Vec<CMRecord>,
+}
+
+#[derive(Debug)]
+pub(crate) struct TopicInfo {
+    pub(crate) topic_record: CMTopicRecord,
+    pub(crate) partition_records: Vec<CMPartitionRecord>,
 }
 
 #[derive(Debug)]
 pub(crate) struct ClusterMetadata {
-    batches: Vec<CMRecordBatch>,
+    pub(crate) batches: Vec<CMRecordBatch>,
 }
 
 impl ClusterMetadata {
@@ -57,6 +71,35 @@ impl ClusterMetadata {
         }
 
         Ok(ClusterMetadata { batches })
+    }
+
+    pub(crate) fn topic_info(&self) -> HashMap<[u8; 16], TopicInfo> {
+        let mut out = HashMap::new();
+
+        for batch in &self.batches {
+            for record in &batch.records {
+                match &record.value.content {
+                    CMRecordValueContent::FeatureLevelRecord { .. } => { /* noop */ }
+                    CMRecordValueContent::TopicRecord(topic_record) => {
+                        out.insert(
+                            topic_record.uuid.clone(),
+                            TopicInfo {
+                                topic_record: topic_record.clone(),
+                                partition_records: vec![],
+                            },
+                        );
+                    }
+                    CMRecordValueContent::PartitionRecord(partition_rec) => {
+                        out.get_mut(&partition_rec.topic_uuid)
+                            .unwrap()
+                            .partition_records
+                            .push(partition_rec.clone());
+                    }
+                }
+            }
+        }
+
+        out
     }
 
     fn read_batch(reader: &mut ByteReader<'_>) -> Result<CMRecordBatch, Error> {
@@ -128,7 +171,7 @@ impl ClusterMetadata {
                 let name = reader.pop_compact_str();
                 let uuid: [u8; 16] = reader.pop(16)[..].try_into().unwrap();
 
-                CMRecordValueContent::TopicRecord { name, uuid }
+                CMRecordValueContent::TopicRecord(CMTopicRecord { name, uuid })
             }
             3 => {
                 // Partition record.
@@ -160,7 +203,7 @@ impl ClusterMetadata {
                     let _dir_uuid = reader.pop(16);
                 }
 
-                CMRecordValueContent::PartitionRecord { id, topic_uuid }
+                CMRecordValueContent::PartitionRecord(CMPartitionRecord { id, topic_uuid })
             }
             12 => {
                 // Feature level record.
@@ -193,6 +236,14 @@ mod test {
     #[test]
     fn test_reading_simple_file() {
         let cm = ClusterMetadata::new_from_file("./misc/cluster_metadata.bin").unwrap();
-        dbg!(cm);
+        dbg!(&cm);
+        dbg!(&cm.topic_info());
+    }
+
+    #[test]
+    fn test_reading_simple_file_2() {
+        let cm = ClusterMetadata::new_from_file("./misc/cluster_metadata_2.bin").unwrap();
+        dbg!(&cm);
+        dbg!(&cm.topic_info());
     }
 }

@@ -1,4 +1,6 @@
-use crate::{common::Error, engine::Engine, network::read_request_v2};
+use crate::{
+    cluster_metadata::ClusterMetadata, common::Error, engine::Engine, network::read_request_v2,
+};
 use anyhow::Context;
 use log::debug;
 use std::sync::Arc;
@@ -18,7 +20,12 @@ async fn main() -> Result<(), Error> {
         .await
         .context("tcp-bind")?;
 
-    let engine = Arc::new(Engine::new());
+    let cluster_metadata = ClusterMetadata::new_from_file(
+        "/tmp/kraft-combined-logs/__cluster_metadata-0/00000000000000000000.log",
+    )
+    .ok();
+
+    let engine = Arc::new(Engine::new(cluster_metadata));
 
     loop {
         let (mut stream, address) = listener.accept().await.context("tcp-listener-accept")?;

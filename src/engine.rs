@@ -1,16 +1,21 @@
+use std::collections::HashMap;
+
 use log::debug;
 use tokio::net::TcpStream;
 
 use crate::{
+    cluster_metadata::{ClusterMetadata, TopicInfo},
     common::{ERR_CODE_UNSUPPORTED_VERSION, Error},
     network::{RequestBody, RequestV2, Response, ResponseBody},
 };
 
-pub(crate) struct Engine {}
+pub(crate) struct Engine {
+    cluster_metadata: Option<ClusterMetadata>,
+}
 
 impl Engine {
-    pub(crate) fn new() -> Self {
-        Self {}
+    pub(crate) fn new(cluster_metadata: Option<ClusterMetadata>) -> Self {
+        Self { cluster_metadata }
     }
 
     pub(crate) async fn execute(
@@ -52,9 +57,24 @@ impl Engine {
             unreachable!();
         };
 
+        let mut topic_data = HashMap::new();
+        for topic in topics {
+            topic_data.insert(topic.clone(), None);
+        }
+
+        if let Some(cm) = &self.cluster_metadata {
+            let topics_info = cm.topic_info();
+            for (_topic_uuid, topic_info) in topics_info {
+                let entry = topic_data
+                    .entry(topic_info.topic_record.name.clone())
+                    .or_default();
+                *entry = Some(topic_info);
+            }
+        }
+
         Ok(Response::new(
             crate::network::ResponseHeader::V1(req.correlation_id),
-            ResponseBody::DescribeTopicPartitionsV0(topics),
+            ResponseBody::DescribeTopicPartitionsV0 { topics: topic_data },
         ))
     }
 }
