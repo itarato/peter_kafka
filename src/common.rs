@@ -189,7 +189,8 @@ mod test {
 
     #[test]
     fn test_read_signed_varint() {
-        assert_eq!(2, ByteReader::new(&[4]).pop_varint());
+        assert_eq!(2, ByteReader::new(&[0x04]).pop_varint());
+        assert_eq!(24, ByteReader::new(&[0x30]).pop_varint());
     }
 
     #[test]
