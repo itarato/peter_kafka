@@ -121,7 +121,6 @@ impl ResponseBody {
                 //   next_cursor => topic_name partition_index _tagged_fields
                 //     topic_name => COMPACT_STRING
                 //     partition_index => INT32
-
                 let mut output_topics = vec![];
 
                 for topic in topics {
