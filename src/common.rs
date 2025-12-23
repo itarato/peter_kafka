@@ -10,7 +10,7 @@ pub(crate) const ERR_CODE_UNSUPPORTED_VERSION: i16 = 35;
 pub(crate) enum Primitive {
     Int16(i16),
     Int32(i32),
-    I8(i8),
+    // I8(i8),
     Uuid([u8; 16]),
     UVarint(u64),
     Array(Vec<Primitive>),
@@ -18,7 +18,7 @@ pub(crate) enum Primitive {
     NullArray,
     Null,
     CompactNullableString(String),
-    CompactString(String),
+    // CompactString(String),
     Boolean(bool),
 }
 
@@ -66,19 +66,18 @@ impl Primitive {
                 bytes.extend_from_slice(s.as_bytes());
                 bytes
             }
-            Self::CompactString(s) => {
-                let mut bytes = Self::UVarint(s.len() as u64 + 1).to_be_bytes();
-                bytes.extend_from_slice(s.as_bytes());
-                bytes
-            }
+            // Self::CompactString(s) => {
+            //     let mut bytes = Self::UVarint(s.len() as u64 + 1).to_be_bytes();
+            //     bytes.extend_from_slice(s.as_bytes());
+            //     bytes
+            // }
             Self::Boolean(v) => {
                 if *v {
                     vec![1]
                 } else {
                     vec![0]
                 }
-            }
-            Self::I8(v) => vec![*v as u8],
+            } // Self::I8(v) => vec![*v as u8],
         }
     }
 }

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use log::debug;
 use tokio::net::TcpStream;
@@ -58,7 +58,7 @@ impl Engine {
             unreachable!();
         };
 
-        let mut topic_data = HashMap::new();
+        let mut topic_data = BTreeMap::new();
         for topic in topics {
             topic_data.insert(topic.clone(), None);
         }

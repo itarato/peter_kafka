@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use anyhow::Context;
 use log::error;
@@ -71,7 +71,7 @@ impl ResponseHeader {
 pub(crate) enum ResponseBody {
     ApiVersionsV4(i16 /* Error code */),
     DescribeTopicPartitionsV0 {
-        topics: HashMap<String, Option<TopicInfo>>,
+        topics: BTreeMap<String, Option<TopicInfo>>,
     },
     FetchV16,
 }
