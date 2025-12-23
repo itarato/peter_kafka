@@ -4,7 +4,7 @@ use log::debug;
 use tokio::net::TcpStream;
 
 use crate::{
-    cluster_metadata::{ClusterMetadata, TopicInfo},
+    cluster_metadata::ClusterMetadata,
     common::{ERR_CODE_UNSUPPORTED_VERSION, Error},
     network::{RequestBody, RequestV2, Response, ResponseBody},
 };
@@ -65,10 +65,12 @@ impl Engine {
         if let Some(cm) = &self.cluster_metadata {
             let topics_info = cm.topic_info();
             for (_topic_uuid, topic_info) in topics_info {
-                let entry = topic_data
-                    .entry(topic_info.topic_record.name.clone())
-                    .or_default();
-                *entry = Some(topic_info);
+                if !topic_data.contains_key(&topic_info.topic_record.name) {
+                    continue;
+                }
+
+                let key = topic_info.topic_record.name.clone();
+                *topic_data.get_mut(&key).unwrap() = Some(topic_info);
             }
         }
 

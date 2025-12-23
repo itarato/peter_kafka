@@ -24,8 +24,8 @@ pub(crate) enum RequestBody {
 
 #[derive(Debug)]
 pub(crate) struct RequestV2 {
-    pub(crate) api_key: i16,
-    pub(crate) api_version: i16,
+    _api_key: i16,
+    _api_version: i16,
     pub(crate) correlation_id: i32,
     _client_id: Option<String>,
     pub(crate) body: RequestBody,
@@ -33,15 +33,15 @@ pub(crate) struct RequestV2 {
 
 impl RequestV2 {
     fn new(
-        api_key: i16,
-        api_version: i16,
+        _api_key: i16,
+        _api_version: i16,
         correlation_id: i32,
         _client_id: Option<String>,
         body: RequestBody,
     ) -> Self {
         Self {
-            api_key,
-            api_version,
+            _api_key,
+            _api_version,
             correlation_id,
             _client_id,
             body,
@@ -131,15 +131,59 @@ impl ResponseBody {
                 let mut output_topics = vec![];
 
                 for (topic_name, topic_info) in topics {
-                    output_topics.push(Primitive::Sequence(vec![
-                        Primitive::Int16(ERR_CODE_UNKNOWN_TOPIC_OR_PARTITION), // error_code
-                        Primitive::CompactNullableString(topic_name.clone()),  // name
-                        Primitive::Uuid([0; 16]),                              // topic_id
-                        Primitive::Boolean(false),                             // is_internal
-                        Primitive::Array(vec![]),                              // partitions
-                        Primitive::Int32(0),  // topic_authorized_operations
-                        Primitive::NullArray, // _tagged_fields
-                    ]));
+                    match topic_info {
+                        Some(info) => {
+                            let partitions = info
+                                .partition_records
+                                .iter()
+                                .map(|partition_record| {
+                                    Primitive::Sequence(vec![
+                                        Primitive::Int16(0),                             //       error_code => INT16
+                                        Primitive::Int32(partition_record.id), //       partition_index => INT32
+                                        Primitive::Int32(partition_record.leader_id), //       leader_id => INT32
+                                        Primitive::Int32(partition_record.leader_epoch), //       leader_epoch => INT32
+                                        Primitive::Array(
+                                            partition_record
+                                                .replica_nodes
+                                                .iter()
+                                                .map(|replica| Primitive::Int32(*replica))
+                                                .collect(),
+                                        ), //       replica_nodes => INT32
+                                        Primitive::Array(
+                                            partition_record
+                                                .in_sync_replica_nodes
+                                                .iter()
+                                                .map(|replica| Primitive::Int32(*replica))
+                                                .collect(),
+                                        ), //       isr_nodes => INT32
+                                        Primitive::Array(vec![]), //       eligible_leader_replicas => INT32
+                                        Primitive::Array(vec![]), //       last_known_elr => INT32
+                                        Primitive::Array(vec![]), //       offline_replicas => INT32
+                                        Primitive::NullArray,     // _tagged_fields
+                                    ])
+                                })
+                                .collect();
+
+                            output_topics.push(Primitive::Sequence(vec![
+                                Primitive::Int16(0),                                  // error_code
+                                Primitive::CompactNullableString(topic_name.clone()), // name
+                                Primitive::Uuid(info.topic_record.uuid),              // topic_id
+                                Primitive::Boolean(false),                            // is_internal
+                                Primitive::Array(partitions),                         // partitions
+                                Primitive::Int32(0), // topic_authorized_operations
+                                Primitive::NullArray, // _tagged_fields
+                            ]));
+                        }
+                        None => output_topics.push(Primitive::Sequence(vec![
+                            Primitive::Int16(ERR_CODE_UNKNOWN_TOPIC_OR_PARTITION), // error_code
+                            Primitive::CompactNullableString(topic_name.clone()),  // name
+                            Primitive::Uuid([0; 16]),                              // topic_id
+                            Primitive::Boolean(false),                             // is_internal
+                            Primitive::Array(vec![]),                              // partitions
+                            Primitive::Int32(0),  // topic_authorized_operations
+                            Primitive::NullArray, // _tagged_fields
+                        ])),
+                    }
                 }
 
                 Primitive::Sequence(vec![

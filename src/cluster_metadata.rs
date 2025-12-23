@@ -12,38 +12,42 @@ pub(crate) struct CMTopicRecord {
 pub(crate) struct CMPartitionRecord {
     pub(crate) id: i32,
     pub(crate) topic_uuid: [u8; 16],
+    pub(crate) leader_id: i32,
+    pub(crate) leader_epoch: i32,
+    pub(crate) replica_nodes: Vec<i32>,
+    pub(crate) in_sync_replica_nodes: Vec<i32>,
 }
 
 #[derive(Debug)]
 pub(crate) enum CMRecordValueContent {
-    FeatureLevelRecord { name: String, feature_level: i16 },
+    FeatureLevelRecord { _name: String, _feature_level: i16 },
     TopicRecord(CMTopicRecord),
     PartitionRecord(CMPartitionRecord),
 }
 
 #[derive(Debug)]
 pub(crate) struct CMRecordValue {
-    pub(crate) frame_version: u8,
-    pub(crate) kind: u8,
-    pub(crate) version: u8,
+    _frame_version: u8,
+    _kind: u8,
+    _version: u8,
     pub(crate) content: CMRecordValueContent,
 }
 
 #[derive(Debug)]
 pub(crate) struct CMRecord {
-    pub(crate) timestamp: u64,
-    pub(crate) key: Option<Vec<u8>>,
+    _timestamp: u64,
+    _key: Option<Vec<u8>>,
     pub(crate) value: CMRecordValue,
 }
 
 #[derive(Debug)]
 pub(crate) struct CMRecordBatch {
-    pub(crate) partition_leader_epoch: u32,
-    pub(crate) magic_byte: u8,
-    pub(crate) crc: i32,
-    pub(crate) attributes: u16,
-    pub(crate) producer_id: i64,
-    pub(crate) producer_epoch: i16,
+    _partition_leader_epoch: u32,
+    _magic_byte: u8,
+    _crc: i32,
+    _attributes: u16,
+    _producer_id: i64,
+    _producer_epoch: i16,
     pub(crate) records: Vec<CMRecord>,
 }
 
@@ -105,15 +109,15 @@ impl ClusterMetadata {
     fn read_batch(reader: &mut ByteReader<'_>) -> Result<CMRecordBatch, Error> {
         let _base_offset = reader.pop_u64();
         let _base_length = reader.pop_u32();
-        let partition_leader_epoch = reader.pop_u32();
-        let magic_byte = reader.pop_u8();
-        let crc = reader.pop_i32();
-        let attributes = reader.pop_u16();
+        let _partition_leader_epoch = reader.pop_u32();
+        let _magic_byte = reader.pop_u8();
+        let _crc = reader.pop_i32();
+        let _attributes = reader.pop_u16();
         let _last_offset_delta = reader.pop_u32();
         let base_timestamp = reader.pop_u64();
         let _max_timestamp = reader.pop_u64();
-        let producer_id = reader.pop_i64();
-        let producer_epoch = reader.pop_i16();
+        let _producer_id = reader.pop_i64();
+        let _producer_epoch = reader.pop_i16();
         let _base_seq = reader.pop_i32();
         let records_len = reader.pop_u32();
 
@@ -123,12 +127,12 @@ impl ClusterMetadata {
         }
 
         Ok(CMRecordBatch {
-            partition_leader_epoch,
-            magic_byte,
-            crc,
-            attributes,
-            producer_id,
-            producer_epoch,
+            _partition_leader_epoch,
+            _magic_byte,
+            _crc,
+            _attributes,
+            _producer_id,
+            _producer_epoch,
             records,
         })
     }
@@ -140,7 +144,7 @@ impl ClusterMetadata {
         let _offset_delta = reader.pop_varint();
         let key_len = reader.pop_varint();
 
-        let key = if key_len >= 0 {
+        let _key = if key_len >= 0 {
             Some(reader.pop(key_len as usize).to_vec())
         } else {
             None
@@ -149,23 +153,23 @@ impl ClusterMetadata {
         let _value_length = reader.pop_varint();
         let value = Self::read_record_value(reader)?;
 
-        let timestamp = base_timestamp + timestamp_delta as u64;
+        let _timestamp = base_timestamp + timestamp_delta as u64;
 
         assert_eq!(0, reader.pop_u8()); // headers array count
 
         Ok(CMRecord {
-            timestamp,
-            key,
+            _timestamp,
+            _key,
             value,
         })
     }
 
     fn read_record_value(reader: &mut ByteReader<'_>) -> Result<CMRecordValue, Error> {
-        let frame_version = reader.pop_u8();
-        let kind = reader.pop_u8();
-        let version = reader.pop_u8();
+        let _frame_version = reader.pop_u8();
+        let _kind = reader.pop_u8();
+        let _version = reader.pop_u8();
 
-        let content = match kind {
+        let content = match _kind {
             2 => {
                 // Topic record.
                 let name = reader.pop_compact_str();
@@ -179,13 +183,15 @@ impl ClusterMetadata {
                 let topic_uuid = reader.pop(16)[..].try_into().unwrap();
 
                 let replica_array_len_plus1 = reader.pop_unsigned_varint();
+                let mut replica_nodes = vec![];
                 for _ in 0..replica_array_len_plus1 - 1 {
-                    let _replica_array = reader.pop_u32();
+                    replica_nodes.push(reader.pop_i32());
                 }
 
                 let in_sync_replica_array_len_plus1 = reader.pop_unsigned_varint();
+                let mut in_sync_replica_nodes = vec![];
                 for _ in 0..in_sync_replica_array_len_plus1 - 1 {
-                    let _in_sync_replica_array = reader.pop_u32();
+                    in_sync_replica_nodes.push(reader.pop_i32());
                 }
 
                 let removing_replicas_array_len_plus1 = reader.pop_unsigned_varint();
@@ -194,8 +200,8 @@ impl ClusterMetadata {
                 let adding_replicas_array_len_plus1 = reader.pop_unsigned_varint();
                 assert!(adding_replicas_array_len_plus1 <= 1);
 
-                let _leader = reader.pop_u32();
-                let _leader_epoch = reader.pop_u32();
+                let leader_id = reader.pop_i32();
+                let leader_epoch = reader.pop_i32();
                 let _partition_epoch = reader.pop_u32();
 
                 let dir_array_len_plus1 = reader.pop_unsigned_varint();
@@ -203,16 +209,23 @@ impl ClusterMetadata {
                     let _dir_uuid = reader.pop(16);
                 }
 
-                CMRecordValueContent::PartitionRecord(CMPartitionRecord { id, topic_uuid })
+                CMRecordValueContent::PartitionRecord(CMPartitionRecord {
+                    id,
+                    topic_uuid,
+                    replica_nodes,
+                    in_sync_replica_nodes,
+                    leader_id,
+                    leader_epoch,
+                })
             }
             12 => {
                 // Feature level record.
-                let name = reader.pop_compact_str();
-                let feature_level = reader.pop_i16();
+                let _name = reader.pop_compact_str();
+                let _feature_level = reader.pop_i16();
 
                 CMRecordValueContent::FeatureLevelRecord {
-                    feature_level,
-                    name,
+                    _feature_level,
+                    _name,
                 }
             }
             other => return Err(format!("Invalid value type: {}", other).into()),
@@ -221,9 +234,9 @@ impl ClusterMetadata {
         assert_eq!(0, reader.pop_u8()); // _tagged_fields
 
         Ok(CMRecordValue {
-            frame_version,
-            kind,
-            version,
+            _frame_version,
+            _kind,
+            _version,
             content,
         })
     }
