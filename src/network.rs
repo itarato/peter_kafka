@@ -20,6 +20,7 @@ pub(crate) enum RequestBody {
     ApiVersionsV4,
     ApiVersionsUnknownVersion,
     DescribeTopicPartitionsV0(Vec<String> /* Topic names */),
+    FetchV16,
 }
 
 #[derive(Debug)]
@@ -72,6 +73,7 @@ pub(crate) enum ResponseBody {
     DescribeTopicPartitionsV0 {
         topics: HashMap<String, Option<TopicInfo>>,
     },
+    FetchV16,
 }
 
 impl ResponseBody {
@@ -200,6 +202,33 @@ impl ResponseBody {
                 ])
                 .to_be_bytes()
             }
+            Self::FetchV16 => {
+                // Fetch Response (Version: 16) => throttle_time_ms error_code session_id [responses] _tagged_fields
+                //   throttle_time_ms => INT32
+                //   error_code => INT16
+                //   session_id => INT32
+                //   responses => topic_id [partitions] _tagged_fields
+                //     topic_id => UUID
+                //     partitions => partition_index error_code high_watermark last_stable_offset log_start_offset [aborted_transactions] preferred_read_replica records _tagged_fields
+                //       partition_index => INT32
+                //       error_code => INT16
+                //       high_watermark => INT64
+                //       last_stable_offset => INT64
+                //       log_start_offset => INT64
+                //       aborted_transactions => producer_id first_offset _tagged_fields
+                //         producer_id => INT64
+                //         first_offset => INT64
+                //       preferred_read_replica => INT32
+                //       records => COMPACT_RECORDS
+                Primitive::Sequence(vec![
+                    Primitive::Int32(0),      // throttle_time_ms
+                    Primitive::Int16(0),      // error_code
+                    Primitive::Int32(0),      // session_id
+                    Primitive::Array(vec![]), // responses
+                    Primitive::NullArray,     // _tagged_fields
+                ])
+                .to_be_bytes()
+            }
         }
     }
 }
@@ -271,7 +300,8 @@ pub(crate) async fn read_request_v2(stream: &mut TcpStream) -> Result<Option<Req
         (API_KEY_DESCRIBE_TOPIC_PARTITIONS, 0) => {
             read_request_v2_body_describe_topic_partitions_v0(&mut reader)?
         }
-        other => return Err(format!("Unrecognized api key + version: {:?}", other).into()),
+        (API_KEY_FETCH, 16) => RequestBody::FetchV16,
+        other => panic!("Unrecognized api key + version: {:?}", other),
     };
 
     Ok(Some(RequestV2::new(

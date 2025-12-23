@@ -33,6 +33,7 @@ impl Engine {
             RequestBody::DescribeTopicPartitionsV0(_) => {
                 self.execute_describe_topic_partitions(req).await?
             }
+            RequestBody::FetchV16 => self.execute_fetch_v16(req).await?,
         };
 
         response.write_to_stream(stream).await
@@ -77,6 +78,13 @@ impl Engine {
         Ok(Response::new(
             crate::network::ResponseHeader::V1(req.correlation_id),
             ResponseBody::DescribeTopicPartitionsV0 { topics: topic_data },
+        ))
+    }
+
+    async fn execute_fetch_v16(&self, req: RequestV2) -> Result<Response, Error> {
+        Ok(Response::new(
+            crate::network::ResponseHeader::V1(req.correlation_id),
+            ResponseBody::FetchV16,
         ))
     }
 }
