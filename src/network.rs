@@ -84,7 +84,7 @@ pub(crate) enum ResponseBody {
     DescribeTopicPartitionsV0 {
         topics: BTreeMap<String, Option<TopicInfo>>,
     },
-    FetchV16(ReqFetch),
+    FetchV16(ReqFetch, Vec<[u8; 16]> /* Existing topics */),
 }
 
 impl ResponseBody {
@@ -213,7 +213,7 @@ impl ResponseBody {
                 ])
                 .to_be_bytes()
             }
-            Self::FetchV16(fetch) => {
+            Self::FetchV16(fetch, existing_topics) => {
                 // Fetch Response (Version: 16) => throttle_time_ms error_code session_id [responses] _tagged_fields
                 //   throttle_time_ms => INT32
                 //   error_code => INT16
@@ -239,16 +239,22 @@ impl ResponseBody {
                             .partitions
                             .iter()
                             .map(|partition| {
+                                let error_code = if existing_topics.contains(&topic.topic_id) {
+                                    0
+                                } else {
+                                    ERR_CODE_UNKNOWN_TOPIC_ID
+                                };
+
                                 Primitive::Sequence(vec![
-                                    Primitive::Int32(*partition),                // partition_index
-                                    Primitive::Int16(ERR_CODE_UNKNOWN_TOPIC_ID), // error_code
-                                    Primitive::Int64(0),                         // high_watermark
-                                    Primitive::Int64(0), // last_stable_offset
-                                    Primitive::Int64(0), // log_start_offset
-                                    Primitive::Array(vec![]), // aborted_transactions
-                                    Primitive::Int32(0), // preferred_read_replica
-                                    Primitive::I8(0),    // records
-                                    Primitive::NullArray, // _tagged_fields
+                                    Primitive::Int32(*partition), // partition_index
+                                    Primitive::Int16(error_code), // error_code
+                                    Primitive::Int64(0),          // high_watermark
+                                    Primitive::Int64(0),          // last_stable_offset
+                                    Primitive::Int64(0),          // log_start_offset
+                                    Primitive::Array(vec![]),     // aborted_transactions
+                                    Primitive::Int32(0),          // preferred_read_replica
+                                    Primitive::I8(0),             // records
+                                    Primitive::NullArray,         // _tagged_fields
                                 ])
                             })
                             .collect();

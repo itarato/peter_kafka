@@ -86,9 +86,16 @@ impl Engine {
             unreachable!()
         };
 
+        let existing_topics = if let Some(cm) = &self.cluster_metadata {
+            let topics_info = cm.topic_info();
+            topics_info.keys().cloned().collect()
+        } else {
+            vec![]
+        };
+
         Ok(Response::new(
             crate::network::ResponseHeader::V1(req.correlation_id),
-            ResponseBody::FetchV16(fetch),
+            ResponseBody::FetchV16(fetch, existing_topics),
         ))
     }
 }
