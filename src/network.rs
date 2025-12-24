@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use anyhow::Context;
 use log::error;
@@ -11,16 +11,27 @@ use crate::{
     cluster_metadata::TopicInfo,
     common::{
         API_KEY_API_VERSIONS, API_KEY_DESCRIBE_TOPIC_PARTITIONS, API_KEY_FETCH, ByteReader,
-        ERR_CODE_UNKNOWN_TOPIC_OR_PARTITION, Error, Primitive,
+        ERR_CODE_UNKNOWN_TOPIC_ID, ERR_CODE_UNKNOWN_TOPIC_OR_PARTITION, Error, Primitive,
     },
 };
+
+#[derive(Debug)]
+pub(crate) struct ReqFetchTopic {
+    pub(crate) topic_id: [u8; 16],
+    pub(crate) partitions: Vec<i32>,
+}
+
+#[derive(Debug)]
+pub(crate) struct ReqFetch {
+    topics: Vec<ReqFetchTopic>,
+}
 
 #[derive(Debug)]
 pub(crate) enum RequestBody {
     ApiVersionsV4,
     ApiVersionsUnknownVersion,
     DescribeTopicPartitionsV0(Vec<String> /* Topic names */),
-    FetchV16,
+    FetchV16(ReqFetch),
 }
 
 #[derive(Debug)]
@@ -73,7 +84,7 @@ pub(crate) enum ResponseBody {
     DescribeTopicPartitionsV0 {
         topics: BTreeMap<String, Option<TopicInfo>>,
     },
-    FetchV16,
+    FetchV16(ReqFetch),
 }
 
 impl ResponseBody {
@@ -202,7 +213,7 @@ impl ResponseBody {
                 ])
                 .to_be_bytes()
             }
-            Self::FetchV16 => {
+            Self::FetchV16(fetch) => {
                 // Fetch Response (Version: 16) => throttle_time_ms error_code session_id [responses] _tagged_fields
                 //   throttle_time_ms => INT32
                 //   error_code => INT16
@@ -220,12 +231,42 @@ impl ResponseBody {
                 //         first_offset => INT64
                 //       preferred_read_replica => INT32
                 //       records => COMPACT_RECORDS
+                let responses = fetch
+                    .topics
+                    .iter()
+                    .map(|topic| {
+                        let partitions = topic
+                            .partitions
+                            .iter()
+                            .map(|partition| {
+                                Primitive::Sequence(vec![
+                                    Primitive::Int32(*partition),                // partition_index
+                                    Primitive::Int16(ERR_CODE_UNKNOWN_TOPIC_ID), // error_code
+                                    Primitive::Int64(0),                         // high_watermark
+                                    Primitive::Int64(0), // last_stable_offset
+                                    Primitive::Int64(0), // log_start_offset
+                                    Primitive::Array(vec![]), // aborted_transactions
+                                    Primitive::Int32(0), // preferred_read_replica
+                                    Primitive::I8(0),    // records
+                                    Primitive::NullArray, // _tagged_fields
+                                ])
+                            })
+                            .collect();
+
+                        Primitive::Sequence(vec![
+                            Primitive::Uuid(topic.topic_id), // topic_id
+                            Primitive::Array(partitions),    // partitions
+                            Primitive::NullArray,            // _tagged_fields
+                        ])
+                    })
+                    .collect();
+
                 Primitive::Sequence(vec![
-                    Primitive::Int32(0),      // throttle_time_ms
-                    Primitive::Int16(0),      // error_code
-                    Primitive::Int32(0),      // session_id
-                    Primitive::Array(vec![]), // responses
-                    Primitive::NullArray,     // _tagged_fields
+                    Primitive::Int32(0),         // throttle_time_ms
+                    Primitive::Int16(0),         // error_code
+                    Primitive::Int32(0),         // session_id
+                    Primitive::Array(responses), // responses
+                    Primitive::NullArray,        // _tagged_fields
                 ])
                 .to_be_bytes()
             }
@@ -262,6 +303,7 @@ pub(crate) async fn read_request_v2(stream: &mut TcpStream) -> Result<Option<Req
     //   request_api_version => INT16
     //   correlation_id => INT32
     //   client_id => NULLABLE_STRING
+
     let mut buf_size = vec![0u8; 4];
     match stream.read_exact(&mut buf_size).await {
         Ok(_) => {}
@@ -291,8 +333,7 @@ pub(crate) async fn read_request_v2(stream: &mut TcpStream) -> Result<Option<Req
     // Represents a sequence of characters or null. For non-null strings, first the length N is given as an INT16. Then N bytes follow which are the UTF-8 encoding of the character sequence. A null value is encoded with length of -1 and there are no following bytes.
     let client_id = reader.pop_nullable_str();
 
-    let _tagged_fields = reader.pop_u8(); // _tagged_fields
-    assert_eq!(0, _tagged_fields);
+    assert_eq!(0, reader.pop_u8()); // _tagged_fields
 
     let body = match (api_key, api_version) {
         (API_KEY_API_VERSIONS, 4) => RequestBody::ApiVersionsV4,
@@ -300,7 +341,7 @@ pub(crate) async fn read_request_v2(stream: &mut TcpStream) -> Result<Option<Req
         (API_KEY_DESCRIBE_TOPIC_PARTITIONS, 0) => {
             read_request_v2_body_describe_topic_partitions_v0(&mut reader)?
         }
-        (API_KEY_FETCH, 16) => RequestBody::FetchV16,
+        (API_KEY_FETCH, 16) => read_request_v2_body_fetch_v16(&mut reader)?,
         other => panic!("Unrecognized api key + version: {:?}", other),
     };
 
@@ -323,6 +364,7 @@ fn read_request_v2_body_describe_topic_partitions_v0(
     //   cursor => topic_name partition_index _tagged_fields
     //     topic_name => COMPACT_STRING
     //     partition_index => INT32
+
     let topics_len_plus1 = reader.pop_unsigned_varint();
     let topics_len = topics_len_plus1 - 1;
 
@@ -336,4 +378,77 @@ fn read_request_v2_body_describe_topic_partitions_v0(
     }
 
     Ok(RequestBody::DescribeTopicPartitionsV0(topics))
+}
+
+fn read_request_v2_body_fetch_v16(reader: &mut ByteReader) -> Result<RequestBody, Error> {
+    // Fetch Request (Version: 16) => max_wait_ms min_bytes max_bytes isolation_level session_id session_epoch [topics] [forgotten_topics_data] rack_id _tagged_fields
+    //   max_wait_ms => INT32
+    //   min_bytes => INT32
+    //   max_bytes => INT32
+    //   isolation_level => INT8
+    //   session_id => INT32
+    //   session_epoch => INT32
+    //   topics => topic_id [partitions] _tagged_fields
+    //     topic_id => UUID
+    //     partitions => partition current_leader_epoch fetch_offset last_fetched_epoch log_start_offset partition_max_bytes _tagged_fields
+    //       partition => INT32
+    //       current_leader_epoch => INT32
+    //       fetch_offset => INT64
+    //       last_fetched_epoch => INT32
+    //       log_start_offset => INT64
+    //       partition_max_bytes => INT32
+    //   forgotten_topics_data => topic_id [partitions] _tagged_fields
+    //     topic_id => UUID
+    //     partitions => INT32
+    //   rack_id => COMPACT_STRING
+
+    reader.pop_i32(); //   max_wait_ms => INT32
+    reader.pop_i32(); //   min_bytes => INT32
+    reader.pop_i32(); //   max_bytes => INT32
+    reader.pop_i8(); //   isolation_level => INT8
+    reader.pop_i32(); //   session_id => INT32
+    reader.pop_i32(); //   session_epoch => INT32
+
+    let mut topics = vec![];
+
+    let topics_len_plus1 = reader.pop_unsigned_varint();
+    //   topics => topic_id [partitions] _tagged_fields
+    for _ in 0..topics_len_plus1 - 1 {
+        let topic_id = reader.pop_uuid(); //     topic_id => UUID
+
+        let mut topic = ReqFetchTopic {
+            topic_id: topic_id.try_into().unwrap(),
+            partitions: vec![],
+        };
+        let partitions_len_plus1 = reader.pop_unsigned_varint();
+        //     partitions => partition current_leader_epoch fetch_offset last_fetched_epoch log_start_offset partition_max_bytes _tagged_fields
+        for _ in 0..partitions_len_plus1 - 1 {
+            let partition_id = reader.pop_i32(); //       partition => INT32
+            reader.pop_i32(); //       current_leader_epoch => INT32
+            reader.pop_i64(); //       fetch_offset => INT64
+            reader.pop_i32(); //       last_fetched_epoch => INT32
+            reader.pop_i64(); //       log_start_offset => INT64
+            reader.pop_i32(); //       partition_max_bytes => INT32
+            assert_eq!(0, reader.pop_u8()); // _tagged_fields
+
+            topic.partitions.push(partition_id);
+        }
+
+        assert_eq!(0, reader.pop_u8()); // _tagged_fields
+
+        topics.push(topic);
+    }
+
+    let forgotten_topics_data_len_plus1 = reader.pop_unsigned_varint();
+    //   forgotten_topics_data => topic_id [partitions] _tagged_fields
+    for _ in 0..forgotten_topics_data_len_plus1 - 1 {
+        reader.pop_uuid(); //     topic_id => UUID
+        reader.pop_i32(); //     partitions => INT32
+        assert_eq!(0, reader.pop_u8()); // _tagged_fields
+    }
+    reader.pop_compact_str(); //   rack_id => COMPACT_STRING
+
+    assert_eq!(0, reader.pop_u8()); // _tagged_fields
+
+    Ok(RequestBody::FetchV16(ReqFetch { topics }))
 }

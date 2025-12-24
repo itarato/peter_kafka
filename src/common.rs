@@ -6,11 +6,13 @@ pub(crate) const API_KEY_DESCRIBE_TOPIC_PARTITIONS: i16 = 75;
 
 pub(crate) const ERR_CODE_UNKNOWN_TOPIC_OR_PARTITION: i16 = 3;
 pub(crate) const ERR_CODE_UNSUPPORTED_VERSION: i16 = 35;
+pub(crate) const ERR_CODE_UNKNOWN_TOPIC_ID: i16 = 100;
 
 pub(crate) enum Primitive {
     Int16(i16),
     Int32(i32),
-    // I8(i8),
+    Int64(i64),
+    I8(i8),
     Uuid([u8; 16]),
     UVarint(u64),
     Array(Vec<Primitive>),
@@ -27,6 +29,7 @@ impl Primitive {
         match self {
             Self::Int16(n) => n.to_be_bytes().to_vec(),
             Self::Int32(n) => n.to_be_bytes().to_vec(),
+            Self::Int64(n) => n.to_be_bytes().to_vec(),
             Self::Uuid(v) => v.to_vec(),
             Self::UVarint(v) => {
                 let mut v = *v;
@@ -77,7 +80,8 @@ impl Primitive {
                 } else {
                     vec![0]
                 }
-            } // Self::I8(v) => vec![*v as u8],
+            }
+            Self::I8(v) => vec![*v as u8],
         }
     }
 }
@@ -97,6 +101,10 @@ impl<'a> ByteReader<'a> {
         self.bytes = &self.bytes[len..];
 
         out
+    }
+
+    pub(crate) fn pop_uuid(&mut self) -> &[u8] {
+        self.pop(16)
     }
 
     pub(crate) fn is_eof(&self) -> bool {
@@ -125,6 +133,10 @@ impl<'a> ByteReader<'a> {
 
     pub(crate) fn pop_u64(&mut self) -> u64 {
         u64::from_be_bytes(self.pop(8).try_into().unwrap())
+    }
+
+    pub(crate) fn pop_i8(&mut self) -> i8 {
+        self.pop(1)[0] as i8
     }
 
     pub(crate) fn pop_u8(&mut self) -> u8 {

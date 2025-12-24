@@ -33,7 +33,7 @@ impl Engine {
             RequestBody::DescribeTopicPartitionsV0(_) => {
                 self.execute_describe_topic_partitions(req).await?
             }
-            RequestBody::FetchV16 => self.execute_fetch_v16(req).await?,
+            RequestBody::FetchV16(_) => self.execute_fetch_v16(req).await?,
         };
 
         response.write_to_stream(stream).await
@@ -82,9 +82,13 @@ impl Engine {
     }
 
     async fn execute_fetch_v16(&self, req: RequestV2) -> Result<Response, Error> {
+        let RequestBody::FetchV16(fetch) = req.body else {
+            unreachable!()
+        };
+
         Ok(Response::new(
             crate::network::ResponseHeader::V1(req.correlation_id),
-            ResponseBody::FetchV16,
+            ResponseBody::FetchV16(fetch),
         ))
     }
 }
