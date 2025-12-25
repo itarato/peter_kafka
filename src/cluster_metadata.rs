@@ -59,7 +59,6 @@ pub(crate) struct TopicInfo {
 
 #[derive(Debug)]
 pub(crate) struct ClusterMetadata {
-    pub(crate) bytes: Vec<u8>,
     pub(crate) batches: Vec<CMRecordBatch>,
 }
 
@@ -75,10 +74,7 @@ impl ClusterMetadata {
             batches.push(Self::read_batch(&mut reader)?);
         }
 
-        Ok(ClusterMetadata {
-            batches,
-            bytes: buf,
-        })
+        Ok(ClusterMetadata { batches })
     }
 
     pub(crate) fn topic_info(&self) -> HashMap<[u8; 16], TopicInfo> {

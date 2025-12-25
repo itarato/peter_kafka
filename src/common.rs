@@ -12,7 +12,7 @@ pub(crate) enum Primitive {
     Int16(i16),
     Int32(i32),
     Int64(i64),
-    I8(i8),
+    // I8(i8),
     Uuid([u8; 16]),
     UVarint(u64),
     Array(Vec<Primitive>),
@@ -82,7 +82,7 @@ impl Primitive {
                     vec![0]
                 }
             }
-            Self::I8(v) => vec![*v as u8],
+            // Self::I8(v) => vec![*v as u8],
             Self::RawBytes(bytes) => bytes.clone(),
         }
     }
@@ -190,10 +190,6 @@ impl<'a> ByteReader<'a> {
         } else {
             None
         }
-    }
-
-    pub(crate) fn peek(&self, n: usize) -> &[u8] {
-        &self.bytes[..n]
     }
 }
 

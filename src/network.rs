@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use anyhow::Context;
-use log::{debug, error};
+use log::error;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
@@ -259,23 +259,17 @@ impl ResponseBody {
                                     ERR_CODE_UNKNOWN_TOPIC_ID
                                 };
 
-                                let partition_bytes_len = if partition_bytes.is_empty() {
-                                    0
-                                } else {
-                                    partition_bytes.len() as u64 + 1
-                                };
-
                                 Primitive::Sequence(vec![
-                                    Primitive::Int32(*partition), // partition_index
+                                    Primitive::Int32(*partition),                         // partition_index
                                     Primitive::Int16(error_code), // error_code
                                     Primitive::Int64(0),          // high_watermark
                                     Primitive::Int64(0),          // last_stable_offset
                                     Primitive::Int64(0),          // log_start_offset
                                     Primitive::Array(vec![]),     // aborted_transactions
                                     Primitive::Int32(0),          // preferred_read_replica
-                                    Primitive::UVarint(partition_bytes_len),
-                                    Primitive::RawBytes(partition_bytes.clone()), // records
-                                    Primitive::NullArray,                         // _tagged_fields
+                                    Primitive::UVarint(partition_bytes.len() as u64 + 1), // records length
+                                    Primitive::RawBytes(partition_bytes.clone()),         // records
+                                    Primitive::NullArray, // _tagged_fields
                                 ])
                             })
                             .collect();
