@@ -273,8 +273,6 @@ impl ResponseBody {
                                     Primitive::Int64(0),          // log_start_offset
                                     Primitive::Array(vec![]),     // aborted_transactions
                                     Primitive::Int32(0),          // preferred_read_replica
-                                    // Primitive::I8(0),             // records
-                                    // Primitive::UVarint(3),
                                     Primitive::UVarint(partition_bytes_len),
                                     Primitive::RawBytes(partition_bytes.clone()), // records
                                     Primitive::NullArray,                         // _tagged_fields

@@ -97,10 +97,10 @@ impl Engine {
             existing_topics = topics_info.keys().cloned().collect();
 
             for topic in &fetch.topics {
-                let mut partition_bytes = HashMap::new();
+                if let Some(topic_info) = cm.topic_info().get(&topic.topic_id) {
+                    let mut partition_bytes = HashMap::new();
 
-                for partition in &topic.partitions {
-                    if let Some(topic_info) = cm.topic_info().get(&topic.topic_id) {
+                    for partition in &topic.partitions {
                         let log_filename = format!(
                             "/tmp/kraft-combined-logs/{}-{}/00000000000000000000.log",
                             topic_info.topic_record.name, partition,
@@ -111,17 +111,11 @@ impl Engine {
 
                         partition_bytes.insert(*partition, bytes);
                     }
-                }
 
-                log_bytes.insert(topic.topic_id.clone(), partition_bytes);
+                    log_bytes.insert(topic.topic_id.clone(), partition_bytes);
+                }
             }
         }
-
-        // let raw_record_bytes = if let Some(cm) = &self.cluster_metadata {
-        //     cm.batches[1].bytes.clone()
-        // } else {
-        //     vec![]
-        // };
 
         Ok(Response::new(
             crate::network::ResponseHeader::V1(req.correlation_id),
