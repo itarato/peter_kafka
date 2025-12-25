@@ -10,8 +10,9 @@ use tokio::{
 use crate::{
     cluster_metadata::TopicInfo,
     common::{
-        API_KEY_API_VERSIONS, API_KEY_DESCRIBE_TOPIC_PARTITIONS, API_KEY_FETCH, ByteReader,
-        ERR_CODE_UNKNOWN_TOPIC_ID, ERR_CODE_UNKNOWN_TOPIC_OR_PARTITION, Error, Primitive,
+        API_KEY_API_VERSIONS, API_KEY_DESCRIBE_TOPIC_PARTITIONS, API_KEY_FETCH, API_KEY_PRODUCE,
+        ByteReader, ERR_CODE_UNKNOWN_TOPIC_ID, ERR_CODE_UNKNOWN_TOPIC_OR_PARTITION, Error,
+        Primitive,
     },
 };
 
@@ -122,6 +123,12 @@ impl ResponseBody {
                             Primitive::Int16(16),            // min_version
                             Primitive::Int16(16),            // max_version
                             Primitive::NullArray,            // _tagged_fields
+                        ]),
+                        Primitive::Sequence(vec![
+                            Primitive::Int16(API_KEY_PRODUCE), // api_key
+                            Primitive::Int16(11),              // min_version
+                            Primitive::Int16(11),              // max_version
+                            Primitive::NullArray,              // _tagged_fields
                         ]),
                     ]),
                     Primitive::Int32(0),  // throttle_time_ms
