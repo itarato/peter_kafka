@@ -22,6 +22,7 @@ pub(crate) enum Primitive {
     CompactNullableString(String),
     // CompactString(String),
     Boolean(bool),
+    RawBytes(Vec<u8>),
 }
 
 impl Primitive {
@@ -82,6 +83,7 @@ impl Primitive {
                 }
             }
             Self::I8(v) => vec![*v as u8],
+            Self::RawBytes(bytes) => bytes.clone(),
         }
     }
 }
@@ -188,6 +190,10 @@ impl<'a> ByteReader<'a> {
         } else {
             None
         }
+    }
+
+    pub(crate) fn peek(&self, n: usize) -> &[u8] {
+        &self.bytes[..n]
     }
 }
 

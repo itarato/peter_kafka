@@ -1,4 +1,7 @@
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, HashMap},
+    io::Read,
+};
 
 use log::debug;
 use tokio::net::TcpStream;
@@ -86,16 +89,43 @@ impl Engine {
             unreachable!()
         };
 
-        let existing_topics = if let Some(cm) = &self.cluster_metadata {
+        let mut existing_topics = vec![];
+        let mut log_bytes: HashMap<[u8; 16], HashMap<i32, Vec<u8>>> = HashMap::new();
+
+        if let Some(cm) = &self.cluster_metadata {
             let topics_info = cm.topic_info();
-            topics_info.keys().cloned().collect()
-        } else {
-            vec![]
-        };
+            existing_topics = topics_info.keys().cloned().collect();
+
+            for topic in &fetch.topics {
+                let mut partition_bytes = HashMap::new();
+
+                for partition in &topic.partitions {
+                    if let Some(topic_info) = cm.topic_info().get(&topic.topic_id) {
+                        let log_filename = format!(
+                            "/tmp/kraft-combined-logs/{}-{}/00000000000000000000.log",
+                            topic_info.topic_record.name, partition,
+                        );
+                        let mut log_file = std::fs::File::open(log_filename).unwrap();
+                        let mut bytes = vec![];
+                        log_file.read_to_end(&mut bytes).unwrap();
+
+                        partition_bytes.insert(*partition, bytes);
+                    }
+                }
+
+                log_bytes.insert(topic.topic_id.clone(), partition_bytes);
+            }
+        }
+
+        // let raw_record_bytes = if let Some(cm) = &self.cluster_metadata {
+        //     cm.batches[1].bytes.clone()
+        // } else {
+        //     vec![]
+        // };
 
         Ok(Response::new(
             crate::network::ResponseHeader::V1(req.correlation_id),
-            ResponseBody::FetchV16(fetch, existing_topics),
+            ResponseBody::FetchV16(fetch, existing_topics, log_bytes),
         ))
     }
 }

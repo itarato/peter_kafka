@@ -4,12 +4,14 @@ use crate::common::{ByteReader, Error};
 
 #[derive(Debug, Clone)]
 pub(crate) struct CMTopicRecord {
+    pub(crate) bytes: Vec<u8>,
     pub(crate) name: String,
     pub(crate) uuid: [u8; 16],
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct CMPartitionRecord {
+    pub(crate) bytes: Vec<u8>,
     pub(crate) id: i32,
     pub(crate) topic_uuid: [u8; 16],
     pub(crate) leader_id: i32,
@@ -23,6 +25,16 @@ pub(crate) enum CMRecordValueContent {
     FeatureLevelRecord { _name: String, _feature_level: i16 },
     TopicRecord(CMTopicRecord),
     PartitionRecord(CMPartitionRecord),
+}
+
+impl CMRecordValueContent {
+    pub(crate) fn raw_bytes(&self) -> Vec<u8> {
+        match self {
+            Self::FeatureLevelRecord { .. } => panic!("Unexpected"),
+            Self::PartitionRecord(rec) => rec.bytes.clone(),
+            Self::TopicRecord(rec) => rec.bytes.clone(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -42,6 +54,7 @@ pub(crate) struct CMRecord {
 
 #[derive(Debug)]
 pub(crate) struct CMRecordBatch {
+    pub(crate) bytes: Vec<u8>,
     _partition_leader_epoch: u32,
     _magic_byte: u8,
     _crc: i32,
@@ -59,6 +72,7 @@ pub(crate) struct TopicInfo {
 
 #[derive(Debug)]
 pub(crate) struct ClusterMetadata {
+    pub(crate) bytes: Vec<u8>,
     pub(crate) batches: Vec<CMRecordBatch>,
 }
 
@@ -74,7 +88,10 @@ impl ClusterMetadata {
             batches.push(Self::read_batch(&mut reader)?);
         }
 
-        Ok(ClusterMetadata { batches })
+        Ok(ClusterMetadata {
+            batches,
+            bytes: buf,
+        })
     }
 
     pub(crate) fn topic_info(&self) -> HashMap<[u8; 16], TopicInfo> {
@@ -107,8 +124,13 @@ impl ClusterMetadata {
     }
 
     fn read_batch(reader: &mut ByteReader<'_>) -> Result<CMRecordBatch, Error> {
+        let mut bytes = reader.peek(12).to_vec(); // Base offset + base length.
+
         let _base_offset = reader.pop_u64();
-        let _base_length = reader.pop_u32();
+        let base_length = reader.pop_u32();
+
+        bytes.extend_from_slice(reader.peek(base_length as usize));
+
         let _partition_leader_epoch = reader.pop_u32();
         let _magic_byte = reader.pop_u8();
         let _crc = reader.pop_i32();
@@ -127,6 +149,7 @@ impl ClusterMetadata {
         }
 
         Ok(CMRecordBatch {
+            bytes,
             _partition_leader_epoch,
             _magic_byte,
             _crc,
@@ -150,8 +173,8 @@ impl ClusterMetadata {
             None
         };
 
-        let _value_length = reader.pop_varint();
-        let value = Self::read_record_value(reader)?;
+        let value_length = reader.pop_varint();
+        let value = Self::read_record_value(reader, value_length as usize)?;
 
         let _timestamp = base_timestamp + timestamp_delta as u64;
 
@@ -164,7 +187,12 @@ impl ClusterMetadata {
         })
     }
 
-    fn read_record_value(reader: &mut ByteReader<'_>) -> Result<CMRecordValue, Error> {
+    fn read_record_value(
+        reader: &mut ByteReader<'_>,
+        length: usize,
+    ) -> Result<CMRecordValue, Error> {
+        let bytes = reader.peek(length).to_vec();
+
         let _frame_version = reader.pop_u8();
         let _kind = reader.pop_u8();
         let _version = reader.pop_u8();
@@ -175,7 +203,7 @@ impl ClusterMetadata {
                 let name = reader.pop_compact_str();
                 let uuid: [u8; 16] = reader.pop(16)[..].try_into().unwrap();
 
-                CMRecordValueContent::TopicRecord(CMTopicRecord { name, uuid })
+                CMRecordValueContent::TopicRecord(CMTopicRecord { bytes, name, uuid })
             }
             3 => {
                 // Partition record.
@@ -210,6 +238,7 @@ impl ClusterMetadata {
                 }
 
                 CMRecordValueContent::PartitionRecord(CMPartitionRecord {
+                    bytes,
                     id,
                     topic_uuid,
                     replica_nodes,
@@ -228,7 +257,7 @@ impl ClusterMetadata {
                     _name,
                 }
             }
-            other => return Err(format!("Invalid value type: {}", other).into()),
+            other => panic!("Invalid cluster metadata value type: {}", other),
         };
 
         assert_eq!(0, reader.pop_u8()); // _tagged_fields

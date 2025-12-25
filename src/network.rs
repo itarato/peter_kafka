@@ -1,7 +1,7 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use anyhow::Context;
-use log::error;
+use log::{debug, error};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
@@ -23,7 +23,7 @@ pub(crate) struct ReqFetchTopic {
 
 #[derive(Debug)]
 pub(crate) struct ReqFetch {
-    topics: Vec<ReqFetchTopic>,
+    pub(crate) topics: Vec<ReqFetchTopic>,
 }
 
 #[derive(Debug)]
@@ -84,7 +84,11 @@ pub(crate) enum ResponseBody {
     DescribeTopicPartitionsV0 {
         topics: BTreeMap<String, Option<TopicInfo>>,
     },
-    FetchV16(ReqFetch, Vec<[u8; 16]> /* Existing topics */),
+    FetchV16(
+        ReqFetch,
+        Vec<[u8; 16]>,                            /* Existing topics */
+        HashMap<[u8; 16], HashMap<i32, Vec<u8>>>, /* Raw record bytes (???) */
+    ),
 }
 
 impl ResponseBody {
@@ -213,7 +217,7 @@ impl ResponseBody {
                 ])
                 .to_be_bytes()
             }
-            Self::FetchV16(fetch, existing_topics) => {
+            Self::FetchV16(fetch, existing_topics, log_bytes) => {
                 // Fetch Response (Version: 16) => throttle_time_ms error_code session_id [responses] _tagged_fields
                 //   throttle_time_ms => INT32
                 //   error_code => INT16
@@ -235,14 +239,30 @@ impl ResponseBody {
                     .topics
                     .iter()
                     .map(|topic| {
+                        let empty_topic_log_bytes = HashMap::new();
+                        let topic_log_bytes = log_bytes
+                            .get(&topic.topic_id)
+                            .unwrap_or(&empty_topic_log_bytes);
+
                         let partitions = topic
                             .partitions
                             .iter()
                             .map(|partition| {
+                                let empty_partition_bytes = vec![];
+                                let partition_bytes = topic_log_bytes
+                                    .get(partition)
+                                    .unwrap_or(&empty_partition_bytes);
+
                                 let error_code = if existing_topics.contains(&topic.topic_id) {
                                     0
                                 } else {
                                     ERR_CODE_UNKNOWN_TOPIC_ID
+                                };
+
+                                let partition_bytes_len = if partition_bytes.is_empty() {
+                                    0
+                                } else {
+                                    partition_bytes.len() as u64 + 1
                                 };
 
                                 Primitive::Sequence(vec![
@@ -253,8 +273,11 @@ impl ResponseBody {
                                     Primitive::Int64(0),          // log_start_offset
                                     Primitive::Array(vec![]),     // aborted_transactions
                                     Primitive::Int32(0),          // preferred_read_replica
-                                    Primitive::I8(0),             // records
-                                    Primitive::NullArray,         // _tagged_fields
+                                    // Primitive::I8(0),             // records
+                                    // Primitive::UVarint(3),
+                                    Primitive::UVarint(partition_bytes_len),
+                                    Primitive::RawBytes(partition_bytes.clone()), // records
+                                    Primitive::NullArray,                         // _tagged_fields
                                 ])
                             })
                             .collect();

@@ -25,6 +25,8 @@ async fn main() -> Result<(), Error> {
     )
     .ok();
 
+    // debug!("CM: {:#?}", &cluster_metadata);
+
     let engine = Arc::new(Engine::new(cluster_metadata));
 
     loop {
