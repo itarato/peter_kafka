@@ -605,12 +605,16 @@ fn read_request_v2_body_produce(reader: &mut ByteReader) -> Result<RequestBody, 
             let records = reader.pop(records_len_plus1 as usize - 1); //       records => COMPACT_RECORDS
 
             partition_data.insert(index, records.to_vec());
+
+            assert_eq!(0, reader.pop_u8()); // _tagged_fields
         }
 
         topics.insert(name, ReqProduceTopicData { partition_data });
 
         assert_eq!(0, reader.pop_u8()); // _tagged_fields
     }
+
+    assert_eq!(0, reader.pop_u8()); // _tagged_fields
 
     Ok(RequestBody::ProduceV11(ReqProduce { topics }))
 }
