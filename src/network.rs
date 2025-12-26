@@ -28,12 +28,22 @@ pub(crate) struct ReqFetch {
 }
 
 #[derive(Debug)]
+pub(crate) struct ReqProduceTopicData {
+    pub(crate) partition_data: HashMap<i32, Vec<u8>>,
+}
+
+#[derive(Debug)]
+pub(crate) struct ReqProduce {
+    pub(crate) topics: HashMap<String, ReqProduceTopicData>,
+}
+
+#[derive(Debug)]
 pub(crate) enum RequestBody {
     ApiVersionsV4,
     ApiVersionsUnknownVersion,
     DescribeTopicPartitionsV0(Vec<String> /* Topic names */),
     FetchV16(ReqFetch),
-    ProduceV11(HashMap<String /* Topic name */, Vec<i32> /* Partitions */>),
+    ProduceV11(ReqProduce),
 }
 
 #[derive(Debug)]
@@ -92,7 +102,7 @@ pub(crate) enum ResponseBody {
         HashMap<[u8; 16], HashMap<i32, Vec<u8>>>, /* Raw record bytes (???) */
     ),
     ProduceV11(
-        HashMap<String /* Topic name */, Vec<i32> /* Partitions */>,
+        ReqProduce,
         HashMap<String, TopicInfo>, /* existing topics data */
     ),
 }
@@ -303,7 +313,7 @@ impl ResponseBody {
                 ])
                 .to_be_bytes()
             }
-            Self::ProduceV11(topic_paritions, existing_topics_data) => {
+            Self::ProduceV11(topic_partitions, existing_topics_data) => {
                 // Produce Response (Version: 11) => [responses] throttle_time_ms _tagged_fields
                 //   responses => name [partition_responses] _tagged_fields
                 //     name => COMPACT_STRING
@@ -319,7 +329,8 @@ impl ResponseBody {
                 //       error_message => COMPACT_NULLABLE_STRING
                 //   throttle_time_ms => INT32
 
-                let responses = topic_paritions
+                let responses = topic_partitions
+                    .topics
                     .iter()
                     .map(|(topic_name, partitions)| {
                         let recognized_partitions = existing_topics_data
@@ -334,7 +345,8 @@ impl ResponseBody {
                             .unwrap_or(vec![]);
 
                         let partition_data_list = partitions
-                            .iter()
+                            .partition_data
+                            .keys()
                             .map(|id| {
                                 if recognized_partitions.contains(id) {
                                     Primitive::Sequence(vec![
@@ -572,7 +584,7 @@ fn read_request_v2_body_produce(reader: &mut ByteReader) -> Result<RequestBody, 
     //       index => INT32
     //       records => COMPACT_RECORDS
 
-    let mut topic_partitions = HashMap::new();
+    let mut topics = HashMap::new();
 
     let _transactional_id = reader.pop_compact_nullable_str(); //   transactional_id => COMPACT_NULLABLE_STRING
     let _acks = reader.pop_i16(); //   acks => INT16
@@ -583,22 +595,22 @@ fn read_request_v2_body_produce(reader: &mut ByteReader) -> Result<RequestBody, 
     for _ in 0..topic_data_len_plus1 - 1 {
         let name = reader.pop_compact_str(); //     name => COMPACT_STRING
 
-        let mut partitions = vec![];
+        let mut partition_data = HashMap::new();
 
         let partition_data_len_plus1 = reader.pop_unsigned_varint();
         //     partition_data => index records _tagged_fields
         for _ in 0..partition_data_len_plus1 - 1 {
             let index = reader.pop_i32(); //       index => INT32
             let records_len_plus1 = reader.pop_unsigned_varint();
-            let _records = reader.pop(records_len_plus1 as usize - 1); //       records => COMPACT_RECORDS
+            let records = reader.pop(records_len_plus1 as usize - 1); //       records => COMPACT_RECORDS
 
-            partitions.push(index);
+            partition_data.insert(index, records.to_vec());
         }
 
-        topic_partitions.insert(name, partitions);
+        topics.insert(name, ReqProduceTopicData { partition_data });
 
         assert_eq!(0, reader.pop_u8()); // _tagged_fields
     }
 
-    Ok(RequestBody::ProduceV11(topic_partitions))
+    Ok(RequestBody::ProduceV11(ReqProduce { topics }))
 }

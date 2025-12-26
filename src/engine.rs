@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, HashMap},
-    io::Read,
+    io::{Read, Write},
 };
 
 use log::debug;
@@ -132,6 +132,32 @@ impl Engine {
         let mut existing_topics_info = HashMap::new();
         if let Some(cm) = &self.cluster_metadata {
             existing_topics_info = cm.topic_info_by_topic_names();
+
+            for (topic_name, topic_data) in &topic_partitions.topics {
+                let existing_partitions =
+                    if let Some(existing_topic_info) = existing_topics_info.get(topic_name) {
+                        existing_topic_info
+                            .partition_records
+                            .iter()
+                            .map(|partition_record| partition_record.id)
+                            .collect::<Vec<_>>()
+                    } else {
+                        continue;
+                    };
+
+                for (partition_index, record) in &topic_data.partition_data {
+                    if !existing_partitions.contains(partition_index) {
+                        continue;
+                    }
+
+                    let log_filename = format!(
+                        "/tmp/kraft-combined-logs/{}-{}/00000000000000000000.log",
+                        topic_name, partition_index,
+                    );
+                    let mut log_file = std::fs::File::create(log_filename).unwrap();
+                    log_file.write_all(record).unwrap();
+                }
+            }
         }
 
         Ok(Response::new(
