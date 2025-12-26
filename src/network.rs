@@ -91,7 +91,10 @@ pub(crate) enum ResponseBody {
         Vec<[u8; 16]>,                            /* Existing topics */
         HashMap<[u8; 16], HashMap<i32, Vec<u8>>>, /* Raw record bytes (???) */
     ),
-    ProduceV11(HashMap<String /* Topic name */, Vec<i32> /* Partitions */>),
+    ProduceV11(
+        HashMap<String /* Topic name */, Vec<i32> /* Partitions */>,
+        HashMap<String, TopicInfo>, /* existing topics data */
+    ),
 }
 
 impl ResponseBody {
@@ -300,7 +303,7 @@ impl ResponseBody {
                 ])
                 .to_be_bytes()
             }
-            Self::ProduceV11(topic_paritions) => {
+            Self::ProduceV11(topic_paritions, existing_topics_data) => {
                 // Produce Response (Version: 11) => [responses] throttle_time_ms _tagged_fields
                 //   responses => name [partition_responses] _tagged_fields
                 //     name => COMPACT_STRING
@@ -319,19 +322,43 @@ impl ResponseBody {
                 let responses = topic_paritions
                     .iter()
                     .map(|(topic_name, partitions)| {
+                        let recognized_partitions = existing_topics_data
+                            .get(topic_name)
+                            .map(|topic_info| {
+                                topic_info
+                                    .partition_records
+                                    .iter()
+                                    .map(|partition_record| partition_record.id)
+                                    .collect::<Vec<_>>()
+                            })
+                            .unwrap_or(vec![]);
+
                         let partition_data_list = partitions
                             .iter()
                             .map(|id| {
-                                Primitive::Sequence(vec![
-                                    Primitive::Int32(*id),                                 // index
-                                    Primitive::Int16(ERR_CODE_UNKNOWN_TOPIC_OR_PARTITION), // error_code
-                                    Primitive::Int64(-1),     // base_offset
-                                    Primitive::Int64(-1),     // log_append_time_ms
-                                    Primitive::Int64(-1),     // log_start_offset
-                                    Primitive::Array(vec![]), // record_erorrs
-                                    Primitive::CompactNullableString(None), // error_message
-                                    Primitive::NullArray,     // _tagged_fields
-                                ])
+                                if recognized_partitions.contains(id) {
+                                    Primitive::Sequence(vec![
+                                        Primitive::Int32(*id),                  // index
+                                        Primitive::Int16(0),                    // error_code
+                                        Primitive::Int64(0),                    // base_offset
+                                        Primitive::Int64(-1), // log_append_time_ms
+                                        Primitive::Int64(0),  // log_start_offset
+                                        Primitive::Array(vec![]), // record_erorrs
+                                        Primitive::CompactNullableString(None), // error_message
+                                        Primitive::NullArray, // _tagged_fields
+                                    ])
+                                } else {
+                                    Primitive::Sequence(vec![
+                                        Primitive::Int32(*id),                                 // index
+                                        Primitive::Int16(ERR_CODE_UNKNOWN_TOPIC_OR_PARTITION), // error_code
+                                        Primitive::Int64(-1),     // base_offset
+                                        Primitive::Int64(-1),     // log_append_time_ms
+                                        Primitive::Int64(-1),     // log_start_offset
+                                        Primitive::Array(vec![]), // record_erorrs
+                                        Primitive::CompactNullableString(None), // error_message
+                                        Primitive::NullArray,     // _tagged_fields
+                                    ])
+                                }
                             })
                             .collect();
 

@@ -106,6 +106,38 @@ impl ClusterMetadata {
         out
     }
 
+    pub(crate) fn topic_info_by_topic_names(&self) -> HashMap<String, TopicInfo> {
+        let mut out = HashMap::new();
+        let mut topic_lookup: HashMap<&[u8; 16], &String> = HashMap::new();
+
+        for batch in &self.batches {
+            for record in &batch.records {
+                match &record.value.content {
+                    CMRecordValueContent::FeatureLevelRecord { .. } => { /* noop */ }
+                    CMRecordValueContent::TopicRecord(topic_record) => {
+                        topic_lookup.insert(&topic_record.uuid, &topic_record.name);
+
+                        out.insert(
+                            topic_record.name.clone(),
+                            TopicInfo {
+                                topic_record: topic_record.clone(),
+                                partition_records: vec![],
+                            },
+                        );
+                    }
+                    CMRecordValueContent::PartitionRecord(partition_rec) => {
+                        out.get_mut(*topic_lookup.get(&partition_rec.topic_uuid).unwrap())
+                            .unwrap()
+                            .partition_records
+                            .push(partition_rec.clone());
+                    }
+                }
+            }
+        }
+
+        out
+    }
+
     fn read_batch(reader: &mut ByteReader<'_>) -> Result<CMRecordBatch, Error> {
         let _base_offset = reader.pop_u64();
         let _base_length = reader.pop_u32();

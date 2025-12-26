@@ -129,9 +129,14 @@ impl Engine {
             unreachable!()
         };
 
+        let mut existing_topics_info = HashMap::new();
+        if let Some(cm) = &self.cluster_metadata {
+            existing_topics_info = cm.topic_info_by_topic_names();
+        }
+
         Ok(Response::new(
             crate::network::ResponseHeader::V1(req.correlation_id),
-            ResponseBody::ProduceV11(topic_partitions),
+            ResponseBody::ProduceV11(topic_partitions, existing_topics_info),
         ))
     }
 }
