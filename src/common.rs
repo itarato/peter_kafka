@@ -20,8 +20,8 @@ pub(crate) enum Primitive {
     Sequence(Vec<Primitive>),
     NullArray,
     Null,
-    CompactNullableString(String),
-    // CompactString(String),
+    CompactNullableString(Option<String>),
+    CompactString(String),
     Boolean(bool),
     RawBytes(Vec<u8>),
 }
@@ -66,16 +66,21 @@ impl Primitive {
             }
             Self::NullArray => vec![0],
             Self::Null => vec![0xff],
-            Self::CompactNullableString(s) => {
+            Self::CompactNullableString(s) => match s {
+                Some(s) => {
+                    let mut bytes = Self::UVarint(s.len() as u64 + 1).to_be_bytes();
+                    bytes.extend_from_slice(s.as_bytes());
+                    bytes
+                }
+                None => {
+                    vec![0]
+                }
+            },
+            Self::CompactString(s) => {
                 let mut bytes = Self::UVarint(s.len() as u64 + 1).to_be_bytes();
                 bytes.extend_from_slice(s.as_bytes());
                 bytes
             }
-            // Self::CompactString(s) => {
-            //     let mut bytes = Self::UVarint(s.len() as u64 + 1).to_be_bytes();
-            //     bytes.extend_from_slice(s.as_bytes());
-            //     bytes
-            // }
             Self::Boolean(v) => {
                 if *v {
                     vec![1]
@@ -182,6 +187,18 @@ impl<'a> ByteReader<'a> {
         let len_plus1 = self.pop_unsigned_varint();
         String::from_utf8(self.pop(len_plus1 as usize - 1).to_vec())
             .expect("Convert bytes to string")
+    }
+
+    pub(crate) fn pop_compact_nullable_str(&mut self) -> Option<String> {
+        let len_plus1 = self.pop_unsigned_varint();
+        if len_plus1 <= 1 {
+            None
+        } else {
+            Some(
+                String::from_utf8(self.pop(len_plus1 as usize - 1).to_vec())
+                    .expect("Convert bytes to string"),
+            )
+        }
     }
 
     pub(crate) fn pop_nullable_str(&mut self) -> Option<String> {

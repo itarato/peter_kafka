@@ -37,6 +37,7 @@ impl Engine {
                 self.execute_describe_topic_partitions(req).await?
             }
             RequestBody::FetchV16(_) => self.execute_fetch_v16(req).await?,
+            RequestBody::ProduceV11(_) => self.execute_produce_v11(req).await?,
         };
 
         response.write_to_stream(stream).await
@@ -120,6 +121,17 @@ impl Engine {
         Ok(Response::new(
             crate::network::ResponseHeader::V1(req.correlation_id),
             ResponseBody::FetchV16(fetch, existing_topics, log_bytes),
+        ))
+    }
+
+    async fn execute_produce_v11(&self, req: RequestV2) -> Result<Response, Error> {
+        let RequestBody::ProduceV11(topic_partitions) = req.body else {
+            unreachable!()
+        };
+
+        Ok(Response::new(
+            crate::network::ResponseHeader::V1(req.correlation_id),
+            ResponseBody::ProduceV11(topic_partitions),
         ))
     }
 }

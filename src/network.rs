@@ -33,6 +33,7 @@ pub(crate) enum RequestBody {
     ApiVersionsUnknownVersion,
     DescribeTopicPartitionsV0(Vec<String> /* Topic names */),
     FetchV16(ReqFetch),
+    ProduceV11(HashMap<String /* Topic name */, Vec<i32> /* Partitions */>),
 }
 
 #[derive(Debug)]
@@ -90,6 +91,7 @@ pub(crate) enum ResponseBody {
         Vec<[u8; 16]>,                            /* Existing topics */
         HashMap<[u8; 16], HashMap<i32, Vec<u8>>>, /* Raw record bytes (???) */
     ),
+    ProduceV11(HashMap<String /* Topic name */, Vec<i32> /* Partitions */>),
 }
 
 impl ResponseBody {
@@ -195,18 +197,18 @@ impl ResponseBody {
                                 .collect();
 
                             output_topics.push(Primitive::Sequence(vec![
-                                Primitive::Int16(0),                                  // error_code
-                                Primitive::CompactNullableString(topic_name.clone()), // name
-                                Primitive::Uuid(info.topic_record.uuid),              // topic_id
-                                Primitive::Boolean(false),                            // is_internal
-                                Primitive::Array(partitions),                         // partitions
+                                Primitive::Int16(0),                                        // error_code
+                                Primitive::CompactNullableString(Some(topic_name.clone())), // name
+                                Primitive::Uuid(info.topic_record.uuid), // topic_id
+                                Primitive::Boolean(false),               // is_internal
+                                Primitive::Array(partitions),            // partitions
                                 Primitive::Int32(0), // topic_authorized_operations
                                 Primitive::NullArray, // _tagged_fields
                             ]));
                         }
                         None => output_topics.push(Primitive::Sequence(vec![
                             Primitive::Int16(ERR_CODE_UNKNOWN_TOPIC_OR_PARTITION), // error_code
-                            Primitive::CompactNullableString(topic_name.clone()),  // name
+                            Primitive::CompactNullableString(Some(topic_name.clone())), // name
                             Primitive::Uuid([0; 16]),                              // topic_id
                             Primitive::Boolean(false),                             // is_internal
                             Primitive::Array(vec![]),                              // partitions
@@ -298,6 +300,56 @@ impl ResponseBody {
                 ])
                 .to_be_bytes()
             }
+            Self::ProduceV11(topic_paritions) => {
+                // Produce Response (Version: 11) => [responses] throttle_time_ms _tagged_fields
+                //   responses => name [partition_responses] _tagged_fields
+                //     name => COMPACT_STRING
+                //     partition_responses => index error_code base_offset log_append_time_ms log_start_offset [record_errors] error_message _tagged_fields
+                //       index => INT32
+                //       error_code => INT16
+                //       base_offset => INT64
+                //       log_append_time_ms => INT64
+                //       log_start_offset => INT64
+                //       record_errors => batch_index batch_index_error_message _tagged_fields
+                //         batch_index => INT32
+                //         batch_index_error_message => COMPACT_NULLABLE_STRING
+                //       error_message => COMPACT_NULLABLE_STRING
+                //   throttle_time_ms => INT32
+
+                let responses = topic_paritions
+                    .iter()
+                    .map(|(topic_name, partitions)| {
+                        let partition_data_list = partitions
+                            .iter()
+                            .map(|id| {
+                                Primitive::Sequence(vec![
+                                    Primitive::Int32(*id),                                 // index
+                                    Primitive::Int16(ERR_CODE_UNKNOWN_TOPIC_OR_PARTITION), // error_code
+                                    Primitive::Int64(-1),     // base_offset
+                                    Primitive::Int64(-1),     // log_append_time_ms
+                                    Primitive::Int64(-1),     // log_start_offset
+                                    Primitive::Array(vec![]), // record_erorrs
+                                    Primitive::CompactNullableString(None), // error_message
+                                    Primitive::NullArray,     // _tagged_fields
+                                ])
+                            })
+                            .collect();
+
+                        Primitive::Sequence(vec![
+                            Primitive::CompactString(topic_name.clone()), // name
+                            Primitive::Array(partition_data_list),        // partitions
+                            Primitive::NullArray,                         // _tagged_fields
+                        ])
+                    })
+                    .collect();
+
+                Primitive::Sequence(vec![
+                    Primitive::Array(responses), //   responses => name [partition_responses] _tagged_fields
+                    Primitive::Int32(0),         //   throttle_time_ms => INT32
+                    Primitive::NullArray,        // _tagged_fields
+                ])
+                .to_be_bytes()
+            }
         }
     }
 }
@@ -370,6 +422,7 @@ pub(crate) async fn read_request_v2(stream: &mut TcpStream) -> Result<Option<Req
             read_request_v2_body_describe_topic_partitions_v0(&mut reader)?
         }
         (API_KEY_FETCH, 16) => read_request_v2_body_fetch_v16(&mut reader)?,
+        (API_KEY_PRODUCE, 11) => read_request_v2_body_produce(&mut reader)?,
         other => panic!("Unrecognized api key + version: {:?}", other),
     };
 
@@ -479,4 +532,46 @@ fn read_request_v2_body_fetch_v16(reader: &mut ByteReader) -> Result<RequestBody
     assert_eq!(0, reader.pop_u8()); // _tagged_fields
 
     Ok(RequestBody::FetchV16(ReqFetch { topics }))
+}
+
+fn read_request_v2_body_produce(reader: &mut ByteReader) -> Result<RequestBody, Error> {
+    // Produce Request (Version: 11) => transactional_id acks timeout_ms [topic_data] _tagged_fields
+    //   transactional_id => COMPACT_NULLABLE_STRING
+    //   acks => INT16
+    //   timeout_ms => INT32
+    //   topic_data => name [partition_data] _tagged_fields
+    //     name => COMPACT_STRING
+    //     partition_data => index records _tagged_fields
+    //       index => INT32
+    //       records => COMPACT_RECORDS
+
+    let mut topic_partitions = HashMap::new();
+
+    let _transactional_id = reader.pop_compact_nullable_str(); //   transactional_id => COMPACT_NULLABLE_STRING
+    let _acks = reader.pop_i16(); //   acks => INT16
+    let _timeout_ms = reader.pop_i32(); //   timeout_ms => INT32
+
+    let topic_data_len_plus1 = reader.pop_unsigned_varint();
+    //   topic_data => name [partition_data] _tagged_fields
+    for _ in 0..topic_data_len_plus1 - 1 {
+        let name = reader.pop_compact_str(); //     name => COMPACT_STRING
+
+        let mut partitions = vec![];
+
+        let partition_data_len_plus1 = reader.pop_unsigned_varint();
+        //     partition_data => index records _tagged_fields
+        for _ in 0..partition_data_len_plus1 - 1 {
+            let index = reader.pop_i32(); //       index => INT32
+            let records_len_plus1 = reader.pop_unsigned_varint();
+            let _records = reader.pop(records_len_plus1 as usize - 1); //       records => COMPACT_RECORDS
+
+            partitions.push(index);
+        }
+
+        topic_partitions.insert(name, partitions);
+
+        assert_eq!(0, reader.pop_u8()); // _tagged_fields
+    }
+
+    Ok(RequestBody::ProduceV11(topic_partitions))
 }
